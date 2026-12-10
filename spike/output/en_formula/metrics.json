@@ -1,0 +1,24 @@
+{
+  "image": "spike/samples/sample_en_table.png",
+  "lang": "en",
+  "device": "cpu",
+  "import_s": 4.06,
+  "versions": {
+    "paddleocr": "3.8.0",
+    "paddlepaddle": "3.2.2",
+    "paddlex": "3.8.0"
+  },
+  "init_s": 770.72,
+  "rss_after_init": {
+    "VmHWM": "1728668 kB",
+    "VmRSS": "1114284 kB",
+    "VmSwap": "1169996 kB"
+  },
+  "predict_s": 33.68,
+  "rss_after_predict": {
+    "VmHWM": "3950764 kB",
+    "VmRSS": "2638212 kB",
+    "VmSwap": "1306316 kB"
+  },
+  "ru_maxrss_mb": 3858.2
+}

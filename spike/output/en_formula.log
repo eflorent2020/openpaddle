@@ -1,0 +1,116 @@
+Running as unit: run-p557223-i557523.scope; invocation ID: 80d06b609a4444bab579db65187472b8
+/home/eflorent/PROJECTS/ocr/.venv/lib/python3.13/site-packages/paddle/utils/cpp_extension/extension_utils.py:718: UserWarning: No ccache found. Please be aware that recompiling all source files may be required. You can download and install ccache from: https://github.com/ccache/ccache/blob/master/doc/INSTALL.md
+  warnings.warn(warning_message)
+versions: {'paddleocr': '3.8.0', 'paddlepaddle': '3.2.2', 'paddlex': '3.8.0'}
+constructor kwargs: {'device': 'cpu', 'cpu_threads': 8, 'use_formula_recognition': True, 'use_doc_orientation_classify': False, 'use_doc_unwarping': False, 'lang': 'en'}
+Creating model: ('PP-DocBlockLayout', None, None)
+Model files already exist. Using cached files. To redownload, please delete the directory manually: `/home/eflorent/PROJECTS/ocr/models/official_models/PP-DocBlockLayout`.
+Creating model: ('PP-DocLayout_plus-L', None, None)
+Model files already exist. Using cached files. To redownload, please delete the directory manually: `/home/eflorent/PROJECTS/ocr/models/official_models/PP-DocLayout_plus-L`.
+Creating model: ('PP-LCNet_x1_0_textline_ori', None, None)
+Model files already exist. Using cached files. To redownload, please delete the directory manually: `/home/eflorent/PROJECTS/ocr/models/official_models/PP-LCNet_x1_0_textline_ori`.
+Creating model: ('PP-OCRv5_server_det', None, None)
+Model files already exist. Using cached files. To redownload, please delete the directory manually: `/home/eflorent/PROJECTS/ocr/models/official_models/PP-OCRv5_server_det`.
+Creating model: ('PP-OCRv5_server_rec', None, None)
+Model files already exist. Using cached files. To redownload, please delete the directory manually: `/home/eflorent/PROJECTS/ocr/models/official_models/PP-OCRv5_server_rec`.
+Creating model: ('PP-LCNet_x1_0_table_cls', None, None)
+Model files already exist. Using cached files. To redownload, please delete the directory manually: `/home/eflorent/PROJECTS/ocr/models/official_models/PP-LCNet_x1_0_table_cls`.
+Creating model: ('SLANeXt_wired', None, None)
+Model files already exist. Using cached files. To redownload, please delete the directory manually: `/home/eflorent/PROJECTS/ocr/models/official_models/SLANeXt_wired`.
+Creating model: ('SLANet_plus', None, None)
+Model files already exist. Using cached files. To redownload, please delete the directory manually: `/home/eflorent/PROJECTS/ocr/models/official_models/SLANet_plus`.
+Creating model: ('RT-DETR-L_wired_table_cell_det', None, None)
+Model files already exist. Using cached files. To redownload, please delete the directory manually: `/home/eflorent/PROJECTS/ocr/models/official_models/RT-DETR-L_wired_table_cell_det`.
+Creating model: ('RT-DETR-L_wireless_table_cell_det', None, None)
+Model files already exist. Using cached files. To redownload, please delete the directory manually: `/home/eflorent/PROJECTS/ocr/models/official_models/RT-DETR-L_wireless_table_cell_det`.
+Creating model: ('PP-FormulaNet_plus-L', None, None)
+Checking connectivity to the model hosters, this may take a while. To bypass this check, set `PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK` to `True`.
+Using official model (PP-FormulaNet_plus-L), the model files will be automatically downloaded and saved in `/home/eflorent/PROJECTS/ocr/models/official_models/PP-FormulaNet_plus-L`.
+Fetching 6 files:   0%|          | 0/6 [00:00<?, ?it/s]Fetching 6 files:  17%|█▋        | 1/6 [00:00<00:00,  5.95it/s]Fetching 6 files:  33%|███▎      | 2/6 [00:00<00:00,  6.02it/s]Fetching 6 files:  67%|██████▋   | 4/6 [00:01<00:00,  3.16it/s]Fetching 6 files: 100%|██████████| 6/6 [12:27<00:00, 176.44s/it]Fetching 6 files: 100%|██████████| 6/6 [12:27<00:00, 124.55s/it]
+init: 770.72s  {'VmHWM': '1728668 kB', 'VmRSS': '1114284 kB', 'VmSwap': '1169996 kB'}
+Creating model: ('PP-LCNet_x1_0_doc_ori', None, None)
+Model files already exist. Using cached files. To redownload, please delete the directory manually: `/home/eflorent/PROJECTS/ocr/models/official_models/PP-LCNet_x1_0_doc_ori`.
+Creating model: ('PP-LCNet_x1_0_textline_ori', None, None)
+Model files already exist. Using cached files. To redownload, please delete the directory manually: `/home/eflorent/PROJECTS/ocr/models/official_models/PP-LCNet_x1_0_textline_ori`.
+Creating model: ('PP-OCRv5_server_det', None, None)
+Model files already exist. Using cached files. To redownload, please delete the directory manually: `/home/eflorent/PROJECTS/ocr/models/official_models/PP-OCRv5_server_det`.
+Creating model: ('PP-OCRv5_server_rec', None, None)
+Model files already exist. Using cached files. To redownload, please delete the directory manually: `/home/eflorent/PROJECTS/ocr/models/official_models/PP-OCRv5_server_rec`.
+predict: 33.68s  {'VmHWM': '3950764 kB', 'VmRSS': '2638212 kB', 'VmSwap': '1306316 kB'}
+
+== result 0: type=LayoutParsingResultV2 ==
+markdown_images keys: ['imgs/img_in_table_box_138_605_1459_888.jpg']
+--- markdown_texts ---
+## Quarterly Financial Report 
+
+Acme Corporation - Fiscal Year 2026
+
+### 1. Executive Summary 
+
+Acme Corporation delivered strong results in the third quarter of 2026. Revenue increased by 12.4% compared with the same period last year, driven by growth in the European market and improved customer retention.
+
+
+
+### 2. Revenue by Region 
+
+<div style="text-align: center;">Revenue in thousands of dollars (k$):</div>
+
+
+
+<div style="text-align: center;"><html><body><table border="1"><tr><td>Region</td><td>Q3 2025</td><td>Q3 2026</td><td>Growth</td></tr><tr><td>Europe</td><td>1,240</td><td>1,510</td><td>+21.8%</td></tr><tr><td>North America</td><td>2,180</td><td>2,355</td><td>+8.0%</td></tr><tr><td>Asia-Pacific</td><td>890</td><td>1,012</td><td>+13.7%</td></tr><tr><td>Total</td><td>4,310</td><td>4,877</td><td>+13.2%</td></tr></table></body></html></div>
+
+
+### 3. Outlook 
+
+- Expand the partner network in the DACH region.
+
+- Launch the new document conversion APl in Q1 2027.
+
+- Reduce infrastructure costs by 15%.
+--- sample_en_table_res.json: top-level keys ---
+['doc_preprocessor_res', 'height', 'input_path', 'layout_det_res', 'model_settings', 'overall_ocr_res', 'page_count', 'page_index', 'parsing_res_list', 'table_res_list', 'width']
+model_settings: {"use_doc_preprocessor": true, "use_seal_recognition": false, "use_table_recognition": true, "use_formula_recognition": true, "use_chart_recognition": false, "use_region_detection": true, "format_block_content": false, "markdown_ignore_labels": ["number", "footnote", "header", "header_image", "footer", "footer_image", "aside_text"]}
+width/height: 1654 2339
+layout_det_res: 12 boxes; labels: ['figure_title', 'footer', 'paragraph_title', 'table', 'text']
+parsing_res_list: 12 blocks
+  [0] label='paragraph_title' order=1 bbox=[135, 143, 917, 195] content='Quarterly Financial Report '
+  [1] label='text' order=2 bbox=[133, 210, 717, 241] content='Acme Corporation - Fiscal Year 2026'
+  [2] label='paragraph_title' order=3 bbox=[134, 288, 617, 323] content='1. Executive Summary '
+  [3] label='text' order=4 bbox=[131, 347, 1496, 454] content='Acme Corporation delivered strong results in the third quarter of 2026. Revenue increased by 12.4% compared with the sam'
+  [4] label='paragraph_title' order=5 bbox=[133, 494, 605, 530] content='2. Revenue by Region '
+  [5] label='figure_title' order=None bbox=[134, 553, 700, 583] content='Revenue in thousands of dollars (k$):'
+  [6] label='table' order=None bbox=[138, 605, 1459, 888] content='<html><body><table><tr><td>Region</td><td>Q3 2025</td><td>Q3 2026</td><td>Growth</td></tr><tr><td>Europe</td><td>1,240</'
+  [7] label='paragraph_title' order=6 bbox=[134, 918, 364, 951] content='3. Outlook '
+  [8] label='text' order=7 bbox=[153, 978, 908, 1008] content='- Expand the partner network in the DACH region.'
+  [9] label='text' order=8 bbox=[153, 1023, 992, 1053] content='- Launch the new document conversion APl in Q1 2027.'
+  [10] label='text' order=9 bbox=[154, 1070, 725, 1099] content='- Reduce infrastructure costs by 15%.'
+  [11] label='footer' order=None bbox=[135, 2158, 625, 2184] content='Acme Corporation - Confidential - Page 1'
+--- table_res keys: ['cell_box_list', 'pred_html', 'table_ocr_pred']
+pred_html: <html><body><table><tr><td>Region</td><td>Q3 2025</td><td>Q3 2026</td><td>Growth</td></tr><tr><td>Europe</td><td>1,240</td><td>1,510</td><td>+21.8%</td></tr><tr><td>North America</td><td>2,180</td><td>2,355</td><td>+8.0%</td></tr><tr><td>Asia-Pacific</td><td>890</td><td>1,012</td><td>+13.7%</td></tr><tr><td>Total</td><td>4,310</td><td>4,877</td><td>+13.2%</td></tr></table></body></html>
+overall_ocr_res keys: ['dt_polys', 'input_path', 'model_settings', 'page_index', 'rec_boxes', 'rec_polys', 'rec_scores', 'rec_texts', 'return_word_box', 'text_det_params', 'text_rec_score_thresh', 'text_type', 'textline_orientation_angles']
+rec_scores: n=33 min=0.9359 mean=0.9870
+
+metrics: {
+  "image": "spike/samples/sample_en_table.png",
+  "lang": "en",
+  "device": "cpu",
+  "import_s": 4.06,
+  "versions": {
+    "paddleocr": "3.8.0",
+    "paddlepaddle": "3.2.2",
+    "paddlex": "3.8.0"
+  },
+  "init_s": 770.72,
+  "rss_after_init": {
+    "VmHWM": "1728668 kB",
+    "VmRSS": "1114284 kB",
+    "VmSwap": "1169996 kB"
+  },
+  "predict_s": 33.68,
+  "rss_after_predict": {
+    "VmHWM": "3950764 kB",
+    "VmRSS": "2638212 kB",
+    "VmSwap": "1306316 kB"
+  },
+  "ru_maxrss_mb": 3858.2
+}

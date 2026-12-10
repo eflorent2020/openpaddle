@@ -1,0 +1,106 @@
+Running as unit: run-p550111-i550411.scope; invocation ID: a415ee4cc6c54c148e2dd77bb236a805
+/home/eflorent/PROJECTS/ocr/.venv/lib/python3.13/site-packages/paddle/utils/cpp_extension/extension_utils.py:718: UserWarning: No ccache found. Please be aware that recompiling all source files may be required. You can download and install ccache from: https://github.com/ccache/ccache/blob/master/doc/INSTALL.md
+  warnings.warn(warning_message)
+versions: {'paddleocr': '3.8.0', 'paddlepaddle': '3.2.2', 'paddlex': '3.8.0'}
+constructor kwargs: {'device': 'cpu', 'cpu_threads': 8, 'use_formula_recognition': False, 'use_doc_orientation_classify': False, 'use_doc_unwarping': False, 'lang': 'fr'}
+Creating model: ('PP-DocBlockLayout', None, None)
+Model files already exist. Using cached files. To redownload, please delete the directory manually: `/home/eflorent/PROJECTS/ocr/models/official_models/PP-DocBlockLayout`.
+Creating model: ('PP-DocLayout_plus-L', None, None)
+Model files already exist. Using cached files. To redownload, please delete the directory manually: `/home/eflorent/PROJECTS/ocr/models/official_models/PP-DocLayout_plus-L`.
+Creating model: ('PP-LCNet_x1_0_textline_ori', None, None)
+Model files already exist. Using cached files. To redownload, please delete the directory manually: `/home/eflorent/PROJECTS/ocr/models/official_models/PP-LCNet_x1_0_textline_ori`.
+Creating model: ('PP-OCRv5_server_det', None, None)
+Model files already exist. Using cached files. To redownload, please delete the directory manually: `/home/eflorent/PROJECTS/ocr/models/official_models/PP-OCRv5_server_det`.
+Creating model: ('latin_PP-OCRv5_mobile_rec', None, None)
+Checking connectivity to the model hosters, this may take a while. To bypass this check, set `PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK` to `True`.
+Using official model (latin_PP-OCRv5_mobile_rec), the model files will be automatically downloaded and saved in `/home/eflorent/PROJECTS/ocr/models/official_models/latin_PP-OCRv5_mobile_rec`.
+Fetching 6 files:   0%|          | 0/6 [00:00<?, ?it/s]Fetching 6 files:  17%|█▋        | 1/6 [00:00<00:00,  6.16it/s]Fetching 6 files: 100%|██████████| 6/6 [00:07<00:00,  1.39s/it]Fetching 6 files: 100%|██████████| 6/6 [00:07<00:00,  1.33s/it]
+Creating model: ('PP-LCNet_x1_0_table_cls', None, None)
+Model files already exist. Using cached files. To redownload, please delete the directory manually: `/home/eflorent/PROJECTS/ocr/models/official_models/PP-LCNet_x1_0_table_cls`.
+Creating model: ('SLANeXt_wired', None, None)
+Model files already exist. Using cached files. To redownload, please delete the directory manually: `/home/eflorent/PROJECTS/ocr/models/official_models/SLANeXt_wired`.
+Creating model: ('SLANet_plus', None, None)
+Model files already exist. Using cached files. To redownload, please delete the directory manually: `/home/eflorent/PROJECTS/ocr/models/official_models/SLANet_plus`.
+Creating model: ('RT-DETR-L_wired_table_cell_det', None, None)
+Model files already exist. Using cached files. To redownload, please delete the directory manually: `/home/eflorent/PROJECTS/ocr/models/official_models/RT-DETR-L_wired_table_cell_det`.
+Creating model: ('RT-DETR-L_wireless_table_cell_det', None, None)
+Model files already exist. Using cached files. To redownload, please delete the directory manually: `/home/eflorent/PROJECTS/ocr/models/official_models/RT-DETR-L_wireless_table_cell_det`.
+init: 20.52s  {'VmHWM': '1574004 kB', 'VmRSS': '1558380 kB', 'VmSwap': '0 kB'}
+Creating model: ('PP-LCNet_x1_0_doc_ori', None, None)
+Model files already exist. Using cached files. To redownload, please delete the directory manually: `/home/eflorent/PROJECTS/ocr/models/official_models/PP-LCNet_x1_0_doc_ori`.
+Creating model: ('PP-LCNet_x1_0_textline_ori', None, None)
+Model files already exist. Using cached files. To redownload, please delete the directory manually: `/home/eflorent/PROJECTS/ocr/models/official_models/PP-LCNet_x1_0_textline_ori`.
+Creating model: ('PP-OCRv5_server_det', None, None)
+Model files already exist. Using cached files. To redownload, please delete the directory manually: `/home/eflorent/PROJECTS/ocr/models/official_models/PP-OCRv5_server_det`.
+Creating model: ('latin_PP-OCRv5_mobile_rec', None, None)
+Model files already exist. Using cached files. To redownload, please delete the directory manually: `/home/eflorent/PROJECTS/ocr/models/official_models/latin_PP-OCRv5_mobile_rec`.
+predict: 15.19s  {'VmHWM': '3623336 kB', 'VmRSS': '1731128 kB', 'VmSwap': '591208 kB'}
+
+== result 0: type=LayoutParsingResultV2 ==
+markdown_images keys: []
+--- markdown_texts ---
+## Rapport d'activité annuel 
+
+Société Exemple - Exercice 2026
+
+### 1. Résumé
+
+La société Exemple a connu une année 2026 remarquable : le chiffre d'affaires a progresséde 12,4 % grâce à la croissance du marché européen et à l'amélioration de la fidélité des clients. Les équipes ont également réduit les coûts d'infrastructure de 15 %.
+
+### 2. Priorités pour 2027
+
+1. Développer le réseau de partenaires en Europe.
+
+2. Lancer la nouvelle APl de conversion de documents.
+
+3. Améliorer la qualité de service et la disponibilité.
+
+### 3. Conclusion 
+
+Ces résultats confirment la solidité de notre stratégie. Nous remercions nos clients et nos partenaires pour leur confiance. Le conseil d'administration proposera un dividende en hausse lors de l'assemblée générale de mai 2027.
+
+
+--- sample_fr_res.json: top-level keys ---
+['doc_preprocessor_res', 'height', 'input_path', 'layout_det_res', 'model_settings', 'overall_ocr_res', 'page_count', 'page_index', 'parsing_res_list', 'width']
+model_settings: {"use_doc_preprocessor": true, "use_seal_recognition": false, "use_table_recognition": true, "use_formula_recognition": false, "use_chart_recognition": false, "use_region_detection": true, "format_block_content": false, "markdown_ignore_labels": ["number", "footnote", "header", "header_image", "footer", "footer_image", "aside_text"]}
+width/height: 1654 2339
+layout_det_res: 11 boxes; labels: ['footer', 'paragraph_title', 'text']
+parsing_res_list: 11 blocks
+  [0] label='paragraph_title' order=1 bbox=[136, 143, 880, 195] content="Rapport d'activité annuel "
+  [1] label='text' order=2 bbox=[134, 210, 663, 241] content='Société Exemple - Exercice 2026'
+  [2] label='paragraph_title' order=3 bbox=[135, 288, 362, 319] content='1. Résumé'
+  [3] label='text' order=4 bbox=[131, 347, 1507, 453] content="La société Exemple a connu une année 2026 remarquable : le chiffre d'affaires a progresséde 12,4 % grâce à la croissance"
+  [4] label='paragraph_title' order=5 bbox=[133, 493, 607, 528] content='2. Priorités pour 2027'
+  [5] label='text' order=6 bbox=[154, 554, 917, 583] content='1. Développer le réseau de partenaires en Europe.'
+  [6] label='text' order=7 bbox=[152, 600, 981, 628] content='2. Lancer la nouvelle APl de conversion de documents.'
+  [7] label='text' order=8 bbox=[153, 645, 931, 675] content='3. Améliorer la qualité de service et la disponibilité.'
+  [8] label='paragraph_title' order=9 bbox=[134, 717, 425, 748] content='3. Conclusion '
+  [9] label='text' order=10 bbox=[131, 775, 1481, 881] content='Ces résultats confirment la solidité de notre stratégie. Nous remercions nos clients et nos partenaires pour leur confia'
+  [10] label='footer' order=None bbox=[135, 2158, 608, 2184] content='Société Exemple - Confidentiel - Page 1'
+overall_ocr_res keys: ['dt_polys', 'input_path', 'model_settings', 'page_index', 'rec_boxes', 'rec_polys', 'rec_scores', 'rec_texts', 'return_word_box', 'text_det_params', 'text_rec_score_thresh', 'text_type', 'textline_orientation_angles']
+rec_scores: n=15 min=0.9818 mean=0.9918
+
+metrics: {
+  "image": "spike/samples/sample_fr.png",
+  "lang": "fr",
+  "device": "cpu",
+  "import_s": 4.44,
+  "versions": {
+    "paddleocr": "3.8.0",
+    "paddlepaddle": "3.2.2",
+    "paddlex": "3.8.0"
+  },
+  "init_s": 20.52,
+  "rss_after_init": {
+    "VmHWM": "1574004 kB",
+    "VmRSS": "1558380 kB",
+    "VmSwap": "0 kB"
+  },
+  "predict_s": 15.19,
+  "rss_after_predict": {
+    "VmHWM": "3623336 kB",
+    "VmRSS": "1731128 kB",
+    "VmSwap": "591208 kB"
+  },
+  "ru_maxrss_mb": 3538.4
+}

@@ -1,0 +1,858 @@
+# ARCHITECTURE — Document-to-Markdown API (v1)
+
+> **Phase 1 design document.** Single source of truth for implementation: [PROMPT.md](../PROMPT.md)
+> (locked decisions D1–D12); empirical engine facts: [paddle-notes.md](paddle-notes.md) (Phase 0).
+> Where this document proposes a change to an *assumed default* or challenges the prompt, it is
+> listed in §16 (Recommendations) and flagged in the Phase 1 report. **Locked decisions are not
+> changed here.** Status: **approved 2026-12-10** (R6 = `fr`, R12, R21 explicitly approved).
+
+---
+
+## 1. Mission & scope
+
+One synchronous REST endpoint converts **DOCX / PDF / images → GitHub-Flavored Markdown**.
+Native extraction whenever text already exists; **PP-StructureV3** (PaddleOCR 3.8.0,
+paddlepaddle **3.2.2 pinned** — see Phase 0 §8) only where pixels are the only source.
+API-key auth, no document persistence, usage metering in SQLite, CPU-first Docker with a GPU
+build target. Non-goals per PROMPT §1 (no async jobs, no frontend, no billing, …).
+
+## 2. Components
+
+```
+HTTP (FastAPI, uvicorn --workers 1)
+  api/routes/{users,keys,convert,usage,meta}.py   thin routers, no business logic
+  api/dependencies.py                             auth, request-id, options parsing
+  api/errors.py                                   error envelope + exception handlers
+  core/{config,security,exceptions,logging}.py    Settings, keys/HMAC, error codes, JSON logs
+  db/{base,session}.py  db/models/  db/repositories/
+  schemas/                                        public Pydantic v2 models (boundary only)
+  documents/
+    ingest.py      multipart | base64 JSON → InputDocument(bytes, declared_name, size)
+    detect.py      magic-byte sniffing → Format{docx,pdf,image}
+    safety.py      streaming size, zip-bomb, image-bomb, encryption checks
+    ir.py          Document IR (dataclasses, §3)
+    docx/          extractor.py numbering.py styles.py        (native OOXML → IR)
+    pdf/           classifier.py text_extractor.py layout.py tables.py rasterizer.py
+    markdown/      renderer.py escape.py                      (IR → GFM, §4)
+  engines/
+    base.py        OcrEngine protocol (IR in/out, no paddle types)
+    fake.py        canned IR for tests
+    pool.py        OcrWorkerPool supervisor (§6)
+    paddle/        adapter.py languages.py  ← ONLY place importing paddleocr/paddle
+  services/
+    conversion_service.py  orchestrator: plan(InputDocument, ConvertOptions) → ConversionPlan;
+                           execute(ConversionPlan) → ConversionResult (no HTTP/DB knowledge)
+    usage_service.py       short post-processing transaction
+    api_key_service.py  user_service.py  rate_limit.py (interface + in-memory impl)
+  cli.py           create-user / create-key / list-users / deactivate-user / revoke-key /
+                   download-models
+```
+
+**Request lifecycle (`POST /v1/convert`)** — no DB session open during extraction/inference:
+
+1. Request-ID middleware assigns `X-Request-ID` (uuid4 hex) for every response.
+2. Auth dependency: lookup key by `key_prefix` → HMAC compare → expiry/revocation/user-active
+   checks → throttled `last_used_at` update (≤1/min/key) → **session closed**.
+3. Rate limiter check (per-key fixed window, in memory) → 429 + `Retry-After`.
+4. Ingest: stream body with **running size enforcement** (both transports) → `InputDocument`.
+5. Detect format by magic bytes; safety checks (zip-bomb / image pixels / encryption).
+6. **Plan** — `ConversionService.plan(InputDocument, ConvertOptions) -> ConversionPlan`
+   (pure, synchronous, no DB, off the event loop under the native limiter): page count +
+   encryption, page limits, PDF page classification (cheap pypdfium2 pass), DOCX native
+   extraction to IR (needed for the word count; kept in the plan, not redone), count of
+   OCR units (OCR pages / multi-page TIFF frames / DOCX embedded images when
+   `ocr_embedded_images`). Returns `estimated_native_pages`, `estimated_ocr_pages`,
+   `estimated_credits`.
+7. **Quota pre-check** — the *route handler* (via `UsageService.check_quota(user,
+   plan.estimated_credits)`, one short read transaction, closed before step 8) →
+   `USAGE_LIMIT_EXCEEDED` 402. The service layer never sees the DB.
+8. **Execute** — `ConversionService.execute(plan) -> ConversionResult` (pure, synchronous):
+   native text pages via `PdfTextExtractor`; OCR units via `OcrWorkerPool` (rasterize one page
+   at a time → PNG bytes → worker → IR); assemble IR in page order; `MarkdownRenderer.render`.
+   `convert(doc, opts) = execute(plan(doc, opts))` is kept as a convenience for callers with no
+   quota (tests, CLI, future async jobs).
+9. `UsageService.record()` in a **new short transaction** (failed conversions: credits=0).
+10. Response: JSON envelope, or raw markdown when `Accept: text/markdown` / `?format=md`
+   (usage in headers). Errors: sanitized envelope (§9.4), never internals.
+
+Principles (PROMPT §2): one IR + one renderer; paddle isolated behind the port; no DB transaction
+during processing; `plan()`/`execute()` are pure/synchronous so async jobs can wrap them later
+(the plan → quota → execute split is the only DB touch-point and lives in the router layer).
+
+## 3. Document IR (full spec)
+
+Internal **dataclasses** (frozen where practical), picklable for worker IPC, never exposed raw.
+Pydantic is used only at the API boundary (`schemas/`). All text is Unicode **NFC-normalized at
+render time**, not in the IR (extractors keep source text verbatim).
+
+```python
+Source = Literal["native", "ocr"]
+
+# ---- Inlines ----
+@dataclass
+class Text:          # a run; adjacent runs with equal formatting merged by extractors
+    text: str
+    bold: bool = False
+    italic: bool = False
+    underline: bool = False
+    strike: bool = False
+    code: bool = False
+@dataclass
+class Link:
+    href: str                 # resolved relationship target; external targets kept as strings
+    children: list[Inline]
+@dataclass
+class LineBreak: ...
+@dataclass
+class FootnoteRef:
+    id: str                   # matches Footnote.id
+Inline = Text | Link | LineBreak | FootnoteRef
+
+# ---- Blocks (every block carries BlockMeta) ----
+@dataclass
+class BlockMeta:
+    source: Source
+    page_number: int | None = None      # None for DOCX (no fixed pagination)
+    confidence: float | None = None     # OCR only; aggregated REAL scores; never invented
+@dataclass
+class Heading:    meta: BlockMeta; level: int; inlines: list[Inline]        # level 1..6
+                  size_hint: float | None = None   # points. PDF: font size; OCR: median text-line
+                                                   # height px × 72 / raster DPI (PDF pages) or
+                                                   # image DPI metadata, else 200 (image inputs),
+                                                   # so hybrid PDFs rank in one unit. Used by
+                                                   # assign_heading_levels(); None for DOCX.
+@dataclass
+class Paragraph:  meta: BlockMeta; inlines: list[Inline]
+@dataclass
+class ListItem:   blocks: list[Block]; level: int                          # nesting via ListBlock inside
+@dataclass
+class ListBlock:  meta: BlockMeta; ordered: bool; start: int; items: list[ListItem]
+@dataclass
+class Cell:       blocks: list[Block]; colspan: int = 1; rowspan: int = 1; is_header: bool = False
+@dataclass
+class Table:      meta: BlockMeta; rows: list[list[Cell]]
+@dataclass
+class Image:      meta: BlockMeta; asset_id: str; alt: str; ocr_text: str | None = None
+@dataclass
+class CodeBlock:  meta: BlockMeta; text: str; language: str | None = None
+@dataclass
+class Formula:    meta: BlockMeta; latex: str | None; text: str | None     # exactly one set
+@dataclass
+class Quote:      meta: BlockMeta; blocks: list[Block]
+@dataclass
+class PageBreak:  meta: BlockMeta
+@dataclass
+class Header:     meta: BlockMeta; blocks: list[Block]                     # kept apart from body flow
+@dataclass
+class Footer:     meta: BlockMeta; blocks: list[Block]
+@dataclass
+class Footnote:   meta: BlockMeta; id: str; blocks: list[Block]
+Block = Heading | Paragraph | ListBlock | Table | Image | CodeBlock | Formula | Quote \
+      | PageBreak | Header | Footer | Footnote
+
+# ---- Document-level ----
+@dataclass
+class PageInfo:
+    page_number: int
+    method: Literal["text", "ocr"]        # per-page decision (PDF/image); DOCX → pages empty
+    width: int; height: int               # PDF: points (text) / pixels (ocr); image: pixels
+    mean_confidence: float | None = None  # OCR pages only; mean of real line scores
+@dataclass
+class Warning:
+    code: str; message: str; page_number: int | None = None
+@dataclass
+class DocMetadata:
+    format: Literal["docx", "pdf", "image"]
+    filename: str | None                  # declared name, sanitized; never a path
+    page_count: int                       # DOCX: estimated words/DOCX_WORDS_PER_PAGE (ceil)
+    language: str | None                  # effective OCR language if any OCR ran
+    title: str | None = None              # only if present in source metadata; never invented
+@dataclass
+class Asset:
+    id: str                               # "img_001"… stable document order
+    format: str                           # sniffed real format: png|jpeg|…
+    data: bytes                           # original bytes (DOCX) or region crop (OCR)
+    page_number: int | None
+@dataclass
+class Document:
+    blocks: list[Block]
+    pages: list[PageInfo]
+    metadata: DocMetadata
+    warnings: list[Warning]
+    assets: list[Asset]
+```
+
+Rules:
+- `confidence`/`mean_confidence` come only from real engine scores (line scores inside a block
+  bbox; table cell scores for tables). No scores → `None`. Never fabricated (PROMPT rule 6).
+- Unknown/unsupported structures → plain `Paragraph` + `Warning` (codes in §9.5), never a failure.
+- `Header`/`Footer`/`Footnote` blocks live at document level (appended after body blocks);
+  the renderer decides placement (§4).
+- Warning codes (initial set): `TEXTBOX_FLATTENED`, `EQUATION_FLATTENED`, `TRACKED_CHANGES_ACCEPTED`,
+  `COMMENTS_IGNORED`, `SMARTART_IGNORED`, `CHART_IGNORED`, `OLE_IGNORED`, `LAYOUT_AMBIGUOUS`,
+  `TABLE_FLATTENED`, `TABLE_HEADER_ASSUMED`, `OCR_LOW_CONFIDENCE`, `IMAGE_FORMAT_FALLBACK`,
+  `UNSUPPORTED_REGION`, `ENDNOTES_APPENDED`, `HEADER_FOOTER_REMOVED`, `LINK_SCHEME_REMOVED`,
+  `TEXT_LAYER_GARBLED`.
+- **Heading levels for PDF/OCR** (`documents/headings.py`, shared): extractors emit `Heading`
+  with `size_hint`; after page assembly, `assign_heading_levels(document)` clusters distinct
+  `size_hint` values (values within 10 % merged), ranks them descending and maps rank → level
+  1..4 (an OCR `doc_title` is pinned to level 1 and ranked titles start at 2). Deterministic,
+  document-wide (not per page). DOCX levels come from styles/outline and are not re-ranked.
+
+## 4. Markdown rendering rules (single GFM renderer)
+
+Deterministic: **same input + same options → byte-identical markdown**. No timestamps, no random
+IDs in the body; assets numbered in document order; NFC normalization; whitespace runs collapsed
+to single spaces (except code/pre); exactly one blank line between blocks; trailing newline.
+
+- **Headings**: ATX `#`×level + space. Levels clamped 1–6.
+- **Paragraphs**: inline rendering; hard `LineBreak` → two trailing spaces + `\n` (GFM hard break).
+- **Emphasis**: bold `**`, italic `_`, strike `~~`; nested emphasis ordered outer→inner
+  deterministically; `code` runs → backticks (delimiter chosen longest-free of content).
+  **Underline**: dropped by default; `<u>…</u>` when `html_allowed=true`.
+- **Links**: `[text](href)`; href percent-encoded where needed (spaces, `<`, `>`, unbalanced
+  parentheses); empty text → href as text. Autolinks not synthesized.
+  **Scheme allowlist** (hrefs come from untrusted documents): `http`, `https`, `mailto` and
+  in-document fragments (`#…`) only. Scheme compared case-insensitively **after** stripping
+  ASCII whitespace/control chars and HTML-entity decoding (defeats `java\tscript:` /
+  `&#106;avascript:`). Anything else (`javascript:`, `data:`, `vbscript:`, `file:`, relative
+  paths…) → link dropped, its text rendered as plain text, one `LINK_SCHEME_REMOVED` warning
+  per document. Same rule for HTML `<a>` in HTML-table output.
+- **Lists**: `- ` bullets; ordered `<start>. ` (correct start number, increments per item).
+  Nesting indent = marker width of parent (2 for `- `, 3 for `1. `); continuation blocks indented
+  to content column. Items containing multiple blocks separated by blank lines (loose list) only
+  when needed; otherwise tight.
+- **Tables**: GFM pipe table **iff** rectangular (all rows same effective column count), no
+  merged cells (`colspan=rowspan=1`), cells contain inline-only content, **and the first row
+  is a header row** (`is_header`). Escape `|` as `\|`; cell newlines → `<br>` if `html_allowed`
+  else space. Otherwise: HTML `<table>` when `html_allowed=true` (default); else flattened pipe
+  table (merged cells expanded, blocks joined with spaces) + `TABLE_FLATTENED` warning.
+  No header row: HTML output; if `html_allowed=false`, first row used as header +
+  `TABLE_HEADER_ASSUMED` warning (documented, deterministic — not silent).
+  - **Where `is_header` comes from** (real signals only, rule 6):
+    DOCX — `w:tblHeader` on the row, **or** `w:tblLook` `firstRow="1"` (or the legacy
+    `w:val` bitmask `0x0020`) on the table — Word sets this by default on new tables, so most
+    business DOCX tables qualify; PDF — first row where **every non-empty cell's chars are
+    bold** (font name contains `Bold`/`Black`/`Heavy`, or a fill rect differs from the body
+    rows) and at least one later row is not; OCR — `<th>` in the HTML (PP-StructureV3 never
+    emits it, Phase 0 §5) → **no header**.
+  - **Expected outcome (product decision — R12, approved 2026-12-10):** simple DOCX tables → pipe
+    tables; PDF tables → pipe tables only when the header row is styled; **OCR tables → HTML
+    `<table>`** (or flattened + `TABLE_HEADER_ASSUMED` when `html_allowed=false`). The
+    alternative — always treating the first row as a header — would produce pipe tables
+    everywhere but invents structure on header-less tables (rule 6).
+- **Code**: fenced ``` with language when known; fence length > longest internal run.
+- **Formula**: `latex` → `$$…$$` (display) when non-empty; else `text` as paragraph.
+  (GFM math is a de-facto extension; documented in README limitations.)
+- **Quote**: `> ` prefix per line.
+- **Images** (`options.images`): `none` → drop image, keep `ocr_text` as paragraph if present;
+  `reference` (default) → `![alt](asset:img_001)` and base64 in envelope `assets[]`;
+  `embed` → `![alt](data:image/<fmt>;base64,…)`. Alt text escaped.
+- **Page markers**: `<!-- page: N -->` before each page's first block when `page_markers=true`
+  (driven by `meta.page_number`, not by `PageBreak` blocks). This is the **only** page
+  separator in the output.
+- **PageBreak**: **renders nothing** (no `---`). It only exists in the IR for DOCX explicit
+  breaks (`w:br w:type="page"`, `pageBreakBefore`), so a future option can use it. PDF/OCR
+  assembly does **not** insert `PageBreak` blocks between pages (pages are tracked by
+  `page_number`). Rationale: a `---` per page clutters the text, splits paragraphs that run
+  across pages, and a `---` right after a text line is a setext-heading trap.
+- **Cross-page paragraph join** (PDF native pages only): if the last body block of page N and
+  the first body block of page N+1 (after header/footer removal) are both `Paragraph`s, the
+  former doesn't end with terminal punctuation (`.!?:;` or CJK equivalents) and the latter
+  starts lowercase, they are merged (with de-hyphenation) — the same rule as line joining.
+  Skipped when `page_markers=true` (the marker must sit between them) and never applied to OCR
+  pages.
+- **Headers/footers**: removed from body by default (+ no warning per page; one informational
+  warning when removed). `include_headers_footers=true` → final sections
+  `## Headers` / `## Footers` (document order, deduplicated identical runs).
+- **Footnotes**: GFM `[^id]` refs inline; definitions `[^id]: …` appended at document end.
+  Endnotes appended as regular paragraphs under `## Endnotes` + `ENDNOTES_APPENDED` warning.
+- **Escaping** (`escape.py`) — **context-sensitive**, minimal, so ordinary prose stays
+  readable ("Acme - FY 2026" is emitted unchanged). Applied to text runs only, **never**
+  inside code spans/fences; hrefs are encoded separately (Links rule).
+  - *Always*: `\` → `\\`; `` ` `` → `` \` ``; `*` → `\*`; `[`/`]` → `\[`/`\]`;
+    `<` → `&lt;` and `&` → `&amp;` **when it would start an entity** (`&name;`, `&#…;`) —
+    GFM passes raw HTML through, so an unescaped `<img onerror=…>` from a document would
+    become live HTML in the frontend (XSS). `<`/`&` escaping applies regardless of
+    `html_allowed`: the renderer emits HTML only from its own templates (tables, `<u>`,
+    `<br>`), never from document text.
+  - *`_`*: escaped only at a word boundary (start/end of a word, i.e. where it could open or
+    close emphasis); intraword `snake_case` is left as-is (GFM ignores intraword `_`).
+  - *`~`*: escaped only when doubled (`~~`).
+  - *`!`, `(`, `)`, `{`, `}`, `+`, `.`, `#`, `-` mid-line*: never escaped — with `[`/`]` always
+    escaped, no link/image syntax can form, and these are inert elsewhere.
+  - *`|`*: only inside pipe-table cells.
+  - *Line-start only* (first non-space chars of a rendered line, including after a hard
+    break): `#` (ATX heading), `>` (quote), `-`/`+`/`*` followed by space (bullet), `=`/`-`
+    runs (setext underline / thematic break), digits followed by `.` or `)` and a space
+    (ordered-list marker → escape the `.`/`)`), 4+ leading spaces (stripped by whitespace
+    collapsing anyway).
+  - Rules are implemented as one deterministic pass over a rendered line and covered by a
+    unit table of tricky inputs (prose with dashes, `1. ` at line start, `snake_case`,
+    `<script>`, `a*b*c`, `[x](y)` literal text) plus golden files.
+
+## 5. Extraction paths
+
+### 5.1 DOCX (native only, D4)
+
+`python-docx` opens the package; **lxml walks `word/document.xml` in document order**
+(python-docx does not iterate paragraphs/tables in order, nor resolve numbering).
+
+- Body walk: `w:p`, `w:tbl` (recursive nested tables), `w:sdt` content controls (unwrap).
+- **Headings**: `w:outlineLvl` (paragraph or style-inherited) and style IDs (`HeadingN`,
+  `Title`) — never localized display names. Mapping: `Title`→1, `Heading1`→1 … `Heading6`→6,
+  outlineLvl n→n+1 (clamped 1–6).
+- **Lists**: `w:numPr` → `numbering.xml`: num→abstractNum, `ilvl`, `numFmt` (bullet vs
+  decimal/lowerLetter/upperLetter/lowerRoman/upperRoman → ordered), `lvlText`, `start`,
+  restart semantics (`w:num` overrides, `lvlOverride/startOverride`). Counters tracked per
+  (numId, ilvl) in document order; interruptions restart per OOXML rules.
+- **Runs**: bold/italic/underline/strike resolved through direct formatting → character style →
+  paragraph style → docDefaults (toggle properties XOR semantics for bold/italic); adjacent
+  runs with identical formatting merged. `w:vanish` hidden text skipped.
+- **Hyperlinks**: `r:id` → relationship target (external targets read as strings only — never
+  fetched; scheme allowlist applied at render time, §4); internal anchors → plain text. Fields: use cached display result (`w:fldSimple` /
+  `fldChar` separated runs); bookmarks ignored.
+- **Tables**: `gridSpan`→colspan, `vMerge` restart/continue→rowspan; `tblHeader`/first-row
+  `tblLook` flag (`firstRow="1"` or legacy bitmask `0x0020`) → `is_header` on the first row
+  (§4); nested tables → cell blocks.
+- **Images**: `a:blip` r:embed → part bytes, format sniffed, `img_###` in document order;
+  alt from `wp:docPr/@descr`. `ocr_embedded_images=true` → each image through the OCR engine
+  (counts as OCR pages for credits; counted in `plan()`, so covered by the quota pre-check, §10).
+- **Headers/footers**: default section only (v1). **Footnotes** → `Footnote` blocks (GFM `[^n]`);
+  **endnotes** appended + warning.
+- **Text boxes** (`w:txbxContent`): text extracted in anchor order → paragraphs +
+  `TEXTBOX_FLATTENED` warning.
+- **Tracked changes**: accepted view — skip `w:del`, keep `w:ins` (+ warning once).
+  Comments, SmartArt, charts, OLE → warning, never fail. OMML equations → plain text
+  (`EQUATION_FLATTENED`).
+- **Reject** `.docm` (vbaProject.bin / macro content-type), `.doc`, encrypted/IRM packages →
+  `UNSUPPORTED_FORMAT` (415).
+- XML parsing: **hardened lxml parser** — `resolve_entities=False`, `no_network=True`,
+  `dtd_validation=False`, `load_dtd=False`, huge_tree=False (see R4).
+
+### 5.2 PDF (hybrid per page, D5)
+
+Libraries: **pypdfium2** (open, page count, encryption check, cheap text presence, rasterize) +
+**pdfplumber** (chars/words with font sizes, table finding). Two-stage for performance:
+pypdfium2 textpage char counts drive classification; pdfplumber parses **only native-path pages**
+(pdfminer is slow; scanned pages skip it entirely).
+
+- **Encryption**: try empty password; fails → `PDF_ENCRYPTED` (422).
+- **Limits before heavy work**: `page_count > MAX_PAGES_NATIVE` → 413
+  `DOCUMENT_TOO_MANY_PAGES`; after classification `ocr_pages > MAX_PAGES_OCR` → 413
+  `DOCUMENT_TOO_MANY_PAGES` (message states how many pages need OCR).
+- **Classifier** (`pdf_mode=auto`), per page, on **pypdfium2** data only (textpage chars via
+  `get_text_range()`, page objects for image coverage). `chars` = non-whitespace characters.
+  OCR if any of (thresholds configurable, unit-tested; initial values):
+
+  | # | Condition | Config | Initial |
+  |---|---|---|---|
+  | C1 | **little text *and* an image to read**: `chars < MIN_CHARS` AND image objects cover ≥ `IMAGE_MIN_COVERAGE` of page area | `PDF_OCR_MIN_CHARS` / `PDF_OCR_IMAGE_MIN_COVERAGE` | 50 / 0.10 |
+  | C2 | **garbage chars**: `chars ≥ 20` AND bad/`chars` > ratio, where *bad* = U+FFFD, Private Use Area (U+E000–U+F8FF, planes 15–16), C0/C1 controls except `\t\n\r`, U+0000 (pdfium's "no Unicode mapping") | `PDF_OCR_GARBAGE_RATIO` | 0.10 |
+  | C3 | **noise tokens**: `chars ≥ MIN_CHARS` AND valid-token ratio < ratio, where a token (whitespace-split) is *valid* if it is word-like (letters, optionally with internal `'’-.`, surrounding punctuation stripped) **or number-like** (contains a digit; only digits, `.,:/%-+()` and currency symbols) — so numeric/financial pages pass | `PDF_OCR_MIN_VALID_TOKEN_RATIO` | 0.50 |
+  | C4 | **scanned page with a stray text layer**: one image covers ≥ coverage AND `chars < cap` | `PDF_OCR_IMAGE_COVERAGE` / `PDF_OCR_IMAGE_MAX_CHARS` | 0.80 / 200 |
+
+  - Not OCR: a page with few but clean chars and no significant image (title/cover/slide
+    pages) → native; a blank page (0 chars, no image) → native, empty, billed as native.
+  - CJK: `str.isalpha()` is true for CJK ideographs, and CJK text has no spaces, so a CJK
+    line is one long valid word-like token → C3 does not misfire.
+  - Known blind spots (documented, `pdf_mode=ocr` is the override): text drawn as vector
+    paths (0 chars, no image → classified native/empty); fonts with a wrong-but-plausible
+    ToUnicode map (Caesar-shifted letters pass C2/C3).
+  - `(cid:NN)` is a pdfminer artifact and never appears in pypdfium2 text, so it is not a
+    classifier input. pdfplumber runs later on native pages only: if it yields `(cid:` for
+    > `PDF_OCR_GARBAGE_RATIO` of the page's chars, the page stays native (the page limits and
+    quota estimate are already fixed) and gets a `TEXT_LAYER_GARBLED` warning suggesting
+    `pdf_mode=ocr`.
+
+  `pdf_mode=text` forces native (garbage → warning, best effort); `pdf_mode=ocr` forces OCR.
+  Decision recorded in `pages[].method`; triggering rule logged (not in response).
+- **Text-layer → IR heuristics** (simple, deterministic, golden-tested):
+  - Lines grouped by baseline proximity (gap ≤ 0.5 × median line height); paragraphs by
+    vertical gap statistics (gap > 1.5 × median → new paragraph) and indentation resets.
+  - **2-column layouts**: x-clustering of line origins (bimodal split with gutter ≥ 5% page
+    width, both clusters ≥ 20% of lines) → column-major reading order; ambiguous → single
+    column + `LAYOUT_AMBIGUOUS` warning.
+  - **Headings**: a line is a heading if size > 1.15 × body mode (most common size, weighted
+    by char count) or bold and > 1.05 × mode; short lines only (≤ 120 chars, no terminal
+    period). The extractor sets `size_hint` = font size; **levels** (max 4) are assigned
+    document-wide by `assign_heading_levels()` (§3), shared with the OCR path.
+  - **Lists**: leading glyphs (`-`, `•`, `–`, `▪`) / patterns `1.` `1)` `a)` `i.` + indentation
+    relative to body margin → ListBlock (ordered for numeric/letter/roman).
+  - **Tables**: pdfplumber finder, `lines` strategy first, `text` fallback; accept when
+    ≥ 2 rows × 2 cols and cell-fill ratio ≥ 0.5 (confidence check); table region chars removed
+    from paragraph flow. `is_header` only from the bold/fill first-row signal (§4 Tables).
+  - **Header/footer**: lines repeating (normalized text) in top/bottom 8% band on ≥ 60% of
+    pages (≥ 2 pages) → Header/Footer blocks, removed from body.
+  - De-hyphenate line-end hyphens when the joined word is alphabetic; join wrapped lines with
+    a single space.
+- **Rasterizer**: pypdfium2, only OCR pages, one at a time, `PDF_RASTER_DPI=200` default;
+  per-page pixel budget `PDF_RASTER_MAX_PIXELS=25_000_000` checked **before** rendering
+  (scale down DPI to fit, + warning); output PNG bytes → worker (never big numpy pickles).
+  pypdfium2 renders RGB → adapter converts to **BGR** (Phase 0 §9) or passes PNG bytes.
+
+### 5.3 OCR adapter (coded from Phase 0 notes — not from memory)
+
+`engines/paddle/adapter.py` is the only module importing `paddleocr`/`paddlex`/`paddle`.
+Mapping from **`parsing_res_list`** (list order = reading order; `block_order` is None for
+tables/footers — do not sort by it):
+
+Labels in `parsing_res_list` are **not exactly** the layout model's 20 classes: Phase 0 saw
+`figure_title` in `parsing_res_list` where the layout class is `figure_table_chart_title`, and
+`markdown_ignore_labels` mentions `header_image`/`footer_image`, which are not layout classes.
+The mapping therefore covers the 20 layout classes **plus** the known renamed/derived labels;
+anything else is "unknown". The Phase 5 adapter test asserts that every label seen in the
+committed spike JSON is mapped explicitly.
+
+| `block_label` | IR | Warning? |
+|---|---|---|
+| `doc_title` | Heading, level pinned to 1 | – |
+| `paragraph_title` | Heading, `size_hint` = median height of the OCR lines inside the bbox; level by `assign_heading_levels()` (§3) — Phase 0 showed the doc title arriving as `paragraph_title`, so the fixed-H2 mapping would flatten title and sections | – |
+| `text`, `abstract`, `content`, `reference`, `reference_content`, `aside_text` | Paragraph; then list heuristics (same glyph/number patterns as the PDF path) merge consecutive matching blocks → ListBlock | – |
+| `figure_title`, `figure_table_chart_title` | Paragraph (caption kept in reading order; no styling invented) | – |
+| `algorithm` | CodeBlock (text as recognized, no language) | – |
+| `table` | Table from **`block_content`** HTML (§ table sourcing below) | – |
+| `image`, `chart`, `seal` | Image (crop of the page image by bbox → asset) + `ocr_text` when the region holds OCR lines | – |
+| `formula` | Formula(latex) when the formula sub-module is enabled; otherwise Image crop | `UNSUPPORTED_REGION` when disabled |
+| `formula_number` | Paragraph (the literal `(n)` as recognized) | – |
+| `header`, `header_image` | Header | – |
+| `footer`, `footer_image`, `number` (page numbers) | Footer | – |
+| `footnote` | Paragraph in reading order — OCR cannot link a footnote to its reference mark, so no `Footnote`/`[^id]` is invented | – |
+| anything else | Paragraph + log of the label | `UNSUPPORTED_REGION` |
+
+- **Table sourcing**: the IR table is parsed (hardened lxml HTML parser) from the table
+  block's own `block_content` (Phase 0: it contains the same `<html><body><table>…` as
+  `pred_html`), so there is no index pairing to get wrong. colspan/rowspan from HTML attrs;
+  `<th>` → `is_header` (never emitted in practice → no header, §4). `table_res_list` is used
+  **only for confidence**: the entry whose `cell_box_list` bounding box has the highest IoU
+  with `block_bbox` (IoU ≥ 0.5, else no table confidence) supplies `table_ocr_pred.rec_scores`.
+- Confidence: block = mean of `overall_ocr_res.rec_scores` whose line-box center lies inside
+  `block_bbox`; tables as above; page mean = all line scores. None when no lines. NumPy
+  scalars → Python floats inside the adapter.
+- Init settings (server-controlled, env): device, enabled sub-modules, model dir
+  (`OCR_MODEL_DIR` → `PADDLE_PDX_CACHE_HOME` set **before** paddle import), `cpu_threads`.
+- Per-request options (validated): `language`, `use_doc_orientation_classify`,
+  `use_doc_unwarping`, `use_table_recognition`, `use_formula_recognition`,
+  `text_rec_score_thresh` [0,1]. Requesting a sub-module disabled at init → `INVALID_OPTIONS`.
+- **Languages** (`engines/paddle/languages.py`): public ISO-ish codes → Paddle codes
+  (`ja→japan`, `zh→ch`, `zh-Hant→chinese_cht`, `ko→korean`, …) per Phase 0 §7; allowlist
+  `OCR_LANGUAGES` validated at startup against `_get_ocr_model_names` (unknown → config error).
+  One request = one language; per-worker **LRU** of pipelines (`OCR_MAX_LOADED_LANGUAGES`),
+  evict = `del` + `gc.collect()`. Latin codes share `latin_PP-OCRv5_mobile_rec`, so mixed
+  FR/EN documents should use `fr` (the default, R6) or any other Latin code — **not** `en`,
+  which selects the CJK+EN `PP-OCRv5_server_rec` (French accents untested, Phase 0 §7); `ar`/Devanagari/non-ESLAV Cyrillic fall back to PP-OCRv3 mobile
+  (exposed in `/v1/capabilities` with a quality note).
+- Multi-page assembly: page results concatenated in page order (no `PageBreak` blocks; every
+  block carries `page_number`, §4); then `assign_heading_levels()` runs once over the whole
+  document; `pages[]` carries method/size/mean_confidence; hybrid PDFs keep native+OCR page
+  order.
+
+## 6. Concurrency, timeouts, resources
+
+### 6.1 Why processes for OCR (not threads) — required Phase 1 explanation
+
+1. **Threads cannot be killed.** A hung inference (native code) cannot be interrupted in a
+   thread; `CONVERT_TIMEOUT_SECONDS` requires killing the executor → only processes can be
+   SIGKILLed and respawned. `ProcessPoolExecutor` alone cannot do per-job kill/respawn → a small
+   **custom supervisor** (stdlib `multiprocessing` + pipes; no new dependency, R8).
+2. **Paddle threading behaviour.** Paddle releases the GIL in C++ but runs its own intra-op
+   thread pool (`cpu_threads`, default 10). Concurrent Python threads would oversubscribe cores
+   (workers × cpu_threads) and share Paddle global state; separate processes give clean
+   isolation and predictable core budgets (`OCR_WORKERS × cpu_threads ≤ cores`).
+3. **Crash isolation.** Native segfaults/OOM kill one worker, not the API; supervisor respawns.
+4. **Memory.** Each worker holds a full model set: measured **~1.6 GB after init, 3.6–4.0 GB
+   peak** per inference (Phase 0 §8, tables on). Threads would share nothing (each pipeline
+   instance has its own predictors) while losing isolation. **GPU**: each worker loads the full
+   model set into VRAM (~2–4 GB) → default **1 worker per GPU**; `OCR_DEVICE=gpu:0` selects it.
+
+### 6.2 OcrWorkerPool design
+
+- **Start**: `spawn` context; `OCR_WORKERS` processes (default 1). Each sets
+  `PADDLE_PDX_CACHE_HOME` before imports, builds pipelines for `OCR_PRELOAD_LANGUAGES`,
+  sends `ready` on its duplex `Pipe`. `/readyz` green only when **all** workers ready.
+- **Unit of admission = one request, which leases one worker exclusively.** A request with
+  ≥ 1 OCR unit asks for a worker lease; while it holds the lease it sends its pages **one at a
+  time** (bounded memory) to that worker, then releases it. No fan-out of one request over
+  several workers, no interleaving of two requests on one worker. That makes the queue limit
+  and the kill rule unambiguous and keeps output deterministic.
+- **Admission**: FIFO of lease waiters. Waiting requests ≥ `OCR_QUEUE_MAX` (default 8) →
+  `SERVER_BUSY` 503 immediately. A waiter not granted a lease within `OCR_QUEUE_WAIT_SECONDS`
+  (default 60) → removed from the FIFO, `SERVER_BUSY` 503. Never unbounded queueing.
+  `Retry-After` = ceil(OCR pages still pending across leased + waiting requests /
+  `OCR_WORKERS` × `OCR_EST_SECONDS_PER_PAGE`), clamped to [1, 120] s;
+  `OCR_EST_SECONDS_PER_PAGE` default 30 (Phase 0 CPU measurement), used only for this hint
+  and the startup consistency check below.
+- **Dispatch**: page job = `(job_id, png_bytes, language, ocr_options)` sent over the leased
+  worker's pipe (encoded PNG bytes — never raw numpy). One **receiver thread per worker**
+  blocks on `conn.recv()` and resolves the job's asyncio future via
+  `loop.call_soon_threadsafe` (the event loop never blocks; the blocking thread is disposable).
+- **Timeout**: the request deadline is `CONVERT_TIMEOUT_SECONDS` measured from **request
+  start** for the native part, **but the OCR clock is restarted when the lease is granted**:
+  OCR budget = `CONVERT_TIMEOUT_SECONDS` from lease grant (queue wait is bounded separately by
+  `OCR_QUEUE_WAIT_SECONDS`, so waiting never burns OCR budget and a waiter never triggers a
+  kill). A watchdog asyncio task checks leased requests' deadlines. On expiry: SIGKILL **the
+  worker leased by that request** (it can only be running that request's page) → receiver
+  sees EOF → future completes `OCR_TIMEOUT` 504 → lease released → **respawn**. A request that
+  times out while still waiting is a 503 (above), never a kill. The receiver thread unblocks
+  by pipe EOF — we never need to kill threads.
+- **Defaults must be consistent**: `MAX_PAGES_OCR × worst measured s/page` must fit within
+  `CONVERT_TIMEOUT_SECONDS`. Phase 0 (CPU, swapping box): 15–40 s/page → 10 pages = 150–400 s,
+  which can never finish in 120 s. CPU defaults (R21, approved 2026-12-10 — they replace the
+  PROMPT assumed defaults): **`MAX_PAGES_OCR=5`**, **`CONVERT_TIMEOUT_SECONDS=300`**
+  (5 × 40 = 200 s + margin). GPU deployments raise `MAX_PAGES_OCR` via env. Settings logs a
+  startup warning when `MAX_PAGES_OCR × OCR_EST_SECONDS_PER_PAGE > CONVERT_TIMEOUT_SECONDS`.
+  Re-measure on target hardware in Phase 5/8.
+- **Crash**: unexpected worker exit → the leasing request fails `CONVERSION_FAILED` 500
+  (sanitized), lease released, respawn; repeated crash-loop (≥3 within 60 s) → pool unhealthy, `/readyz` red, `SERVER_BUSY`.
+- **Worker loop**: recv page job → LRU-get pipeline (build on miss) → `predict(ndarray BGR)` →
+  adapter → IR blocks + PageInfo + warnings (pickled dataclasses, small) → send. Errors caught,
+  mapped to codes, sent as `error` messages; paddle objects never leave the worker.
+- **Native extraction**: `anyio.to_thread.run_sync` under a `CapacityLimiter(NATIVE_MAX_CONCURRENCY)`
+  (default 4). Threads can't be killed → native path is bounded by page limits and checks the
+  request deadline **between pages/stages** (cooperative); a single pathological page can
+  overshoot (documented limitation; limits keep it bounded).
+- **Shutdown (SIGTERM)**: uvicorn graceful → stop accepting (readiness off), drain in-flight up
+  to `--timeout-graceful-shutdown` (30 s), send `shutdown` to workers, terminate stragglers,
+  close DB. Model loading at startup is bounded (120 s) → failure = unhealthy, not hang.
+
+## 7. Data model & SQLite strategy
+
+Portable SQLAlchemy 2.0 types only; **UTC timezone-aware datetimes** via a `UTCDateTime`
+TypeDecorator over `DateTime(timezone=True)`: naive datetimes are rejected on write, values are
+normalized to UTC; SQLite stores them as naive UTC (tz re-attached on read), PostgreSQL gets a
+real `timestamptz`. UUID string PKs. **Credits are integers** (the formula always `ceil`s), so
+`Integer` columns — no Decimal/float arithmetic, no SQLite Decimal warnings.
+Alembic is the only schema creator outside tests.
+
+```
+users          id UUID-str PK · email unique (lowercased) · is_active bool
+               monthly_credit_limit Integer NULL → global default
+               created_at / updated_at UTC
+api_keys       id UUID-str PK · user_id FK(users) indexed · name
+               key_prefix unique indexed (public part) · key_hash (HMAC hex)
+               is_active · expires_at? · last_used_at? · revoked_at? · created_at
+usage_records  id UUID-str PK · request_id unique · user_id FK indexed · api_key_id FK
+               status completed|failed · error_code? · input_format · bytes_in
+               page_count · native_pages · ocr_pages · credits Integer
+               language? · processing_time_ms int · created_at UTC indexed
+               composite index (user_id, created_at)
+```
+
+- Failed conversions recorded with **credits = 0** (count for rate limits/diagnostics).
+- **Connection setup (every connect)**: `PRAGMA journal_mode=WAL`, `PRAGMA busy_timeout=5000`,
+  `PRAGMA foreign_keys=ON`, `synchronous=NORMAL`.
+- **Transaction discipline**: auth = short read + throttled `last_used_at` write (in-memory
+  per-key timestamp cache, ≤1 write/min/key) → commit/close **before** conversion; usage =
+  one short insert after. No session alive during extraction/inference.
+- Repositories contain no SQLite-specific SQL (PostgreSQL-ready); quota aggregation via
+  `SELECT SUM(credits) … WHERE user_id AND created_at >= month_start` (portable).
+- **Backups**: `sqlite3 .backup` via `python -m app.cli backup-db` (online-safe); Litestream
+  documented as an option. WAL checkpoint on shutdown.
+
+## 8. Auth & security design (PROMPT §4)
+
+- **API keys**: format `{API_KEY_PREFIX}{public_id}_{secret}` (prefix default `ocr_`).
+  `token_urlsafe`'s alphabet contains `_` and `-`, and the prefix itself may contain `_`, so
+  **splitting on `_` is forbidden**; parsing is positional:
+  - `public_id`: **12 chars from `[A-Za-z0-9]`** (`secrets.choice`, ~71 bits) — no `_`/`-`.
+  - `secret`: `secrets.token_urlsafe(32)` → exactly 43 chars of `[A-Za-z0-9_-]`.
+  - Parse: require `key.startswith(API_KEY_PREFIX)`; `rest = key[len(prefix):]`; require
+    `len(rest) == 12 + 1 + 43`, `rest[12] == "_"`, `rest[:12]` alnum, `rest[13:]` urlsafe;
+    otherwise `API_KEY_INVALID` (no DB hit).
+  - `API_KEY_PREFIX` validated by Settings (`^[a-z][a-z0-9]{1,15}_$`); changing it later
+    invalidates parsing of old keys — documented as fixed per deployment.
+  DB stores `key_prefix` = `public_id` (lookup, unique index) + `key_hash =
+  HMAC-SHA256(API_KEY_PEPPER, full_key)`; verification `hmac.compare_digest`. Lookup miss and
+  HMAC mismatch both → `API_KEY_INVALID` (same response). Plaintext shown **once** (registration / key creation). Pepper
+  required outside development (Settings validation). Expiry + soft revoke; revoking the last
+  active key → 409 `LAST_ACTIVE_KEY`.
+- **Ingest limits while streaming**: multipart — read `file` in chunks, abort >
+  `MAX_UPLOAD_SIZE_MB` (413) before full parse; JSON — enforce base64 length ≤
+  decoded-limit × 4/3 + slack while reading, `base64.b64decode(validate=True)`;
+  `data:` URI prefixes **rejected** with a clear message (R7). Options JSON parsed by the same
+  `ConvertOptions` model (extra=forbid → 422).
+- **Magic bytes** (never trust extension/MIME): `%PDF-`; ZIP with `[Content_Types].xml`
+  declaring the wordprocessingml main part (and **no** vbaProject → else 415); image signatures
+  (JPEG FF D8 FF, PNG 89 50 4E 47, BMP 42 4D, TIFF II*/MM*, WebP RIFF….WEBP).
+- **ZIP/DOCX safety**: max entries 1000, max total uncompressed 200 MB, max per-entry
+  compression ratio 100, entry names checked for absolute paths / `..`, external relationships
+  never fetched (hyperlink targets read as strings), hardened lxml parser (§5.1).
+- **Images**: `Image.MAX_IMAGE_PIXELS` from config (default 50 MP); `DecompressionBombError` →
+  `INVALID_FILE`; multi-page TIFF iterated with per-page pixel budget.
+- **PDF**: page count + per-page pixel budget before rasterizing (§5.2).
+- **Logging**: JSON (or text), request IDs, user/key IDs, sizes, timings, error codes.
+  **Never** keys, file contents, extracted text. Errors: no stack traces/paths/library/model
+  names in responses (mapping table §9.4; details only where safe, e.g. page counts).
+- **CORS**: allowlist from `CORS_ORIGINS`, **off by default**. Docs (`/docs`, `/redoc`)
+  disableable via `DOCS_ENABLED` (default false in production).
+
+## 9. API contract (v1)
+
+Base: JSON; every response has `X-Request-ID`. Errors: `{"error": {"code","message","request_id","details?"}}`.
+
+### 9.1 Endpoints
+
+| Method | Path | Auth | operationId | Purpose |
+|---|---|---|---|---|
+| POST | `/v1/users` | none, only if `REGISTRATION_ENABLED` | `registerUser` | `{email}` → user + **first API key plaintext (once)** |
+| GET | `/v1/me` | key | `getCurrentUser` | user, current key metadata, quota status |
+| GET | `/v1/keys` | key | `listKeys` | keys (prefix, name, created, last_used, expires, active) — never secrets |
+| POST | `/v1/keys` | key | `createKey` | `{name, expires_at?}` → plaintext once |
+| DELETE | `/v1/keys/{key_id}` | key | `revokeKey` | soft revoke; last active key → 409 |
+| POST | `/v1/convert` | key | `convertDocument` | document → markdown (§9.2) |
+| GET | `/v1/usage` | key | `getUsage` | totals, month credits vs quota, per-day series `?from=&to=`, recent requests (paginated `?limit=&offset=`) |
+| GET | `/v1/capabilities` | none | `getCapabilities` | formats, languages (+shared-model info), limits, enabled OCR features |
+| GET | `/healthz` | none | `healthz` | process alive |
+| GET | `/readyz` | none | `readyz` | DB reachable + worker pool loaded |
+
+Admin CLI (`python -m app.cli`): `create-user`, `create-key`, `list-users`, `deactivate-user`,
+`revoke-key`, `download-models`, `backup-db`. Works regardless of `REGISTRATION_ENABLED`.
+
+### 9.2 `POST /v1/convert`
+
+Transports (D3): **multipart** `file` (binary) + `options` (JSON string) · **JSON**
+`{"file": {"content": "<base64>", "filename": "x.pdf"}, "options": {...}}` → same `InputDocument`.
+
+`ConvertOptions` (Pydantic, `extra="forbid"`; all optional):
+
+| Field | Type / range | Default |
+|---|---|---|
+| `language` | allowlisted code | `OCR_DEFAULT_LANGUAGE` |
+| `pdf_mode` | `auto\|text\|ocr` | `auto` |
+| `images` | `none\|reference\|embed` | `reference` |
+| `ocr_embedded_images` | bool | false |
+| `include_headers_footers` | bool | false |
+| `page_markers` | bool | false |
+| `html_allowed` | bool | true |
+| `use_doc_orientation_classify` / `use_doc_unwarping` / `use_table_recognition` / `use_formula_recognition` | bool (true while init-disabled → 422 `INVALID_OPTIONS`) | server init value |
+| `text_rec_score_thresh` | float [0,1] | 0.0 |
+
+**200** envelope: `id` (`conv_` + uuid hex), `status:"completed"`, `created_at` UTC,
+`document{filename, format, page_count, language}`, `markdown`, `pages[{page_number, method,
+width, height, mean_confidence?}]` (empty for DOCX), `assets[{id, format, encoding:"base64",
+data, page_number}]` (only when `images=reference`), `warnings[{code, message, page_number?}]`,
+`usage{native_pages, ocr_pages, credits, processing_time_ms}`.
+
+**`Accept: text/markdown`** (or `?format=md`): body = raw markdown; headers `X-Request-ID`,
+`X-Credits`, `X-Pages-OCR`, `X-Pages-Native`, `X-Processing-Time-Ms`. Errors stay JSON.
+
+### 9.3 OpenAPI
+
+Stable operationIds (above), tags, response models for **every** status code incl. the error
+schema; examples: DOCX multipart + JSON requests, scanned-PDF response, hybrid-PDF response,
+text/markdown response, each major error. `scripts/export_openapi.py` → committed
+`openapi.json`; a test fails on drift. Angular client via `openapi-generator-cli` **in Docker**
+(README recipe, not a Python dependency).
+
+### 9.4 Error table (code → HTTP, trigger)
+
+| Code | HTTP | Trigger |
+|---|---|---|
+| `API_KEY_MISSING` / `API_KEY_INVALID` / `API_KEY_EXPIRED` / `API_KEY_REVOKED` | 401 | Authorization header absent / malformed key (positional parse, §8), unknown `public_id` or HMAC mismatch / past `expires_at` / revoked |
+| `USER_INACTIVE` | 403 | deactivated user |
+| `REGISTRATION_DISABLED` | 403 | POST /v1/users while disabled |
+| `EMAIL_ALREADY_REGISTERED` | 409 | duplicate email |
+| `LAST_ACTIVE_KEY` | 409 | revoking last active key |
+| `KEY_NOT_FOUND` | 404 | unknown key_id (own user only) |
+| `INVALID_BASE64` | 400 | strict decode failure / data: URI prefix |
+| `INVALID_REQUEST` | 422 | malformed body/transport (FastAPI/Pydantic validation mapped here) |
+| `INVALID_OPTIONS` | 422 | options validation / init-disabled sub-module requested |
+| `UNSUPPORTED_LANGUAGE` | 422 | language not in allowlist |
+| `UNSUPPORTED_FORMAT` | 415 | magic-byte mismatch, .doc/.docm, encrypted DOCX/IRM |
+| `INVALID_FILE` | 422 | corrupted file, decompression bomb |
+| `PDF_ENCRYPTED` | 422 | password-protected PDF (empty password failed) |
+| `FILE_TOO_LARGE` | 413 | streaming size limit |
+| `DOCUMENT_TOO_MANY_PAGES` | 413 | native or OCR page limit (message says counts) |
+| `RATE_LIMIT_EXCEEDED` | 429 | per-key window (+`Retry-After`) |
+| `USAGE_LIMIT_EXCEEDED` | 402 | quota pre-check estimate exceeds monthly limit |
+| `SERVER_BUSY` | 503 | OCR lease FIFO full, lease not granted within `OCR_QUEUE_WAIT_SECONDS`, or pool unhealthy (+`Retry-After`) |
+| `OCR_TIMEOUT` | 504 | leased worker killed at the request's OCR deadline (counted from lease grant), respawned |
+| `CONVERSION_FAILED` | 500 | extractor/engine failure (sanitized) |
+| `INTERNAL_ERROR` | 500 | unexpected (sanitized; logged with request_id) |
+| `NOT_FOUND` | 404 | unknown route (framework-level; extension of the PROMPT table) |
+| `METHOD_NOT_ALLOWED` | 405 | wrong HTTP method (+`Allow`; framework-level extension) |
+
+Other framework 4xx keep their HTTP status with code `INVALID_REQUEST`; messages always come
+from the catalog (never `exc.detail`).
+
+### 9.5 Warning codes
+Listed in §3 (IR rules). Warnings never fail a request.
+
+## 10. Credits, quotas, rate limiting
+
+- `credits = ceil(ocr_pages × CREDIT_PER_OCR_PAGE + native_pages × CREDIT_PER_NATIVE_PAGE)`
+  (defaults **1.0 / 0.1**). DOCX native "pages" = `ceil(words / DOCX_WORDS_PER_PAGE)` (3000);
+  OCR'd embedded images count as OCR pages. Images: each page (incl. multi-page TIFF) = 1 OCR page.
+- **Quota pre-check before conversion**, between `plan()` and `execute()` (§2, done by the
+  router through `UsageService`, never inside `ConversionService`): `plan.estimated_credits`
+  (PDF: from the page classification; DOCX: words + embedded images to OCR; images: frame
+  count) → `USAGE_LIMIT_EXCEEDED` 402 if month-to-date + estimate > limit. One check covers
+  everything, including DOCX embedded-image OCR. Actual usage recorded after processing
+  (short transaction). `USAGE_MONTHLY_CREDIT_LIMIT=0` → unlimited;
+  per-user override nullable.
+- **Rate limiting**: per-key fixed window (`RATE_LIMIT_REQUESTS` / `RATE_LIMIT_WINDOW_SECONDS`,
+  proposed 60 / 60 s), in memory behind a `RateLimiter` interface (Redis later). Correct **only
+  because uvicorn runs 1 worker** — stated in code + README. Failed requests count.
+
+## 11. Configuration (single pydantic-settings `Settings`)
+
+Validation: ranges/enums, language allowlist checked against the engine registry, pepper
+required when `APP_ENV != development`, `DATABASE_URL` scheme check (sqlite/postgresql).
+`.env.example` lists every variable with comments. Defaults below; **bold = assumed defaults
+flagged for approval** (PROMPT requires flagging; ★ = new proposal from Phase 1).
+
+| Var | Default | Var | Default |
+|---|---|---|---|
+| APP_ENV | development | OCR_DEVICE | cpu |
+| APP_HOST / APP_PORT | 0.0.0.0 / 8000 | OCR_WORKERS | **1** |
+| LOG_LEVEL / LOG_FORMAT | INFO / json | OCR_QUEUE_MAX | ★8 |
+| DATABASE_URL | sqlite:///./data/app.db | OCR_LANGUAGES | ★en,fr,de,es,it,pt,nl,ru,uk,ar,ja,ko,zh,el,th |
+| API_KEY_PREFIX | ★ocr_ | OCR_DEFAULT_LANGUAGE | fr (R6, approved) |
+| API_KEY_PEPPER | required outside dev | OCR_PRELOAD_LANGUAGES | ★= default language |
+| REGISTRATION_ENABLED | **true dev / false prod** | OCR_MAX_LOADED_LANGUAGES | ★1 (RAM, R5) |
+| CORS_ORIGINS | [] (off) | OCR_MODEL_DIR | ./models |
+| DOCS_ENABLED | true dev / false prod | OCR_ENABLE_TABLES | true |
+| MAX_UPLOAD_SIZE_MB | **25** | OCR_ENABLE_FORMULA | ★false (R2) |
+| MAX_PAGES_NATIVE | **100** | OCR_ENABLE_ORIENTATION / _UNWARPING | false / false |
+| MAX_PAGES_OCR | 5 (R21, approved; was 10) | OCR_CPU_THREADS | ★8 |
+| CONVERT_TIMEOUT_SECONDS | 300 (R21, approved; was 120) | NATIVE_MAX_CONCURRENCY | ★4 |
+| OCR_QUEUE_WAIT_SECONDS | ★60 | OCR_EST_SECONDS_PER_PAGE | ★30 |
+| PDF_RASTER_DPI | ★200 | RATE_LIMIT_ENABLED | true |
+| PDF_RASTER_MAX_PIXELS | ★25_000_000 | RATE_LIMIT_REQUESTS / _WINDOW_SECONDS | ★60 / 60 |
+| PDF_OCR_MIN_CHARS / _IMAGE_MIN_COVERAGE | ★50 / 0.10 | CREDIT_PER_OCR_PAGE / _NATIVE_PAGE | **1.0 / 0.1** |
+| PDF_OCR_GARBAGE_RATIO / _MIN_VALID_TOKEN_RATIO | ★0.10 / 0.50 | DOCX_WORDS_PER_PAGE | **3000** |
+| PDF_OCR_IMAGE_COVERAGE / _IMAGE_MAX_CHARS | ★0.80 / 200 | USAGE_MONTHLY_CREDIT_LIMIT | **0 (unlimited)** |
+| MAX_IMAGE_PIXELS | ★50_000_000 | ZIP limits (entries/total MB/ratio) | ★1000 / 200 / 100 |
+
+## 12. Dependency & license table (D12)
+
+Runtime (pinned; versions verified on PyPI 2026-12-10):
+
+| Package | Version | License | Justification |
+|---|---|---|---|
+| fastapi | 0.167.0 | MIT | HTTP framework (D1) |
+| starlette / uvicorn | 1.10.0 / 0.56.0 | BSD-3 / BSD-3 | ASGI server stack (D1); uvicorn `--workers 1` |
+| python-multipart | 0.0.34 | Apache-2.0 | required by FastAPI for multipart transport (D3) |
+| pydantic / pydantic-settings | 2.14.4 / 2.16.4 | MIT | boundary schemas + Settings (D1) |
+| SQLAlchemy / alembic | 2.1.10 / 1.20.1 | MIT / MIT | ORM + migrations (D1) |
+| anyio | 4.16.0 | MIT | thread offload + capacity limiter (§6) |
+| python-docx | 1.2.0 | MIT | DOCX package access (D4) |
+| lxml | 6.2.1 | BSD-3 | ordered OOXML walk + hardened parser + OCR table HTML parsing |
+| pdfplumber | 0.11.11 | MIT | char positions/fonts + table finder (D5) |
+| pdfminer.six | 20260107 | MIT | pdfplumber backend (transitive) |
+| pypdfium2 | 5.15.2 | BSD-3/Apache-2.0 | PDF open/count/text-check/raster (D5); also paddlex dep |
+| Pillow | 13.0.0 | MIT-CMU | image decode/safety, fixtures, crops |
+| paddleocr | 3.8.0 | Apache-2.0 | PP-StructureV3 (D7) |
+| paddlex[ocr] | 3.8.0 | Apache-2.0 | pipeline backend of paddleocr |
+| paddlepaddle | **3.2.2 pinned** | Apache-2.0 | inference engine; 3.3.x CPU regression (Phase 0 §8) |
+| opencv-contrib-python | 4.10.0.84 (paddlex pin) | Apache-2.0 | image ops inside paddlex |
+| numpy / scipy / scikit-learn | 2.3.5 / 1.18.1 / 1.10.0 | BSD-3 | paddlex stack |
+| **python-bidi** | 0.6.12 | **LGPL-3.0** ⚠ | paddlex dep (RTL reorder). D12 justification: imported unmodified as a Python module (dynamic-link equivalent), replaceable, no static linking; only exercised for ar/he text. |
+| **crc32c** | 2.9.post0 | **LGPL-2.1+** ⚠ | paddlex download checksums; same dynamic-use justification. |
+| certifi | 2026.11.20 | MPL-2.0 ⚠ | CA bundle (file-level copyleft, unmodified; SaaS-safe) |
+| tqdm | 4.70.1 | MPL-2.0 AND MIT | dual-licensed → MIT chosen |
+| cryptography / pycryptodome | (transitive) | Apache/BSD / BSD+MIT | pdfminer + paddlex crypto deps |
+
+No AGPL/GPL runtime dependencies (explicitly no PyMuPDF, pymupdf4llm, pandoc, Ghostscript — D12).
+**Dev-only**: pytest 9.2.0 (MIT), httpx 0.29.0 (BSD-3), ruff 0.17.7 (MIT), mypy 2.4.1 (MIT),
+**reportlab 5.1.3 (BSD-3)** for PDF fixtures — chosen over fpdf2 because **fpdf2 is LGPL-3.0-only**
+(R3). `paddle` extra kept separate in pyproject; default test run needs no paddle (fake engine).
+
+## 13. Docker & deployment
+
+- Multi-stage `Dockerfile`: builder installs pinned wheels into a venv; targets **`cpu`**
+  (default, `python:3.13-slim`) and **`gpu`** (same slim base + `paddlepaddle-gpu==3.2.2` from
+  the cu126 index — the wheel bundles CUDA 12.6/cuDNN 9.5, so no full CUDA base image is needed;
+  R13, build verified in Phase 8). Non-root user, `tini` as PID 1,
+  `exec uvicorn app.main:create_app --factory --workers 1 --timeout-graceful-shutdown 30`
+  (factory: importing `app.main` has no side effects), healthcheck on `/readyz`.
+- Models: **not baked by default**; `python -m app.cli download-models` into the `models`
+  volume (`OCR_MODEL_DIR`) at first start / init container; build arg can bake them for
+  air-gapped deployments. ⚠ PaddleX downloads HF `main` revisions — for deterministic output,
+  deployments should snapshot/bake models (R14).
+- Entrypoint: `alembic upgrade head` → optional model download → exec uvicorn.
+- `docker-compose.yml`: `api` (CPU) with `data/` + `models/` volumes, env file,
+  `restart: unless-stopped`; `gpu` profile overrides build target +
+  `deploy.resources.reservations.devices` (nvidia). README: NVIDIA driver ≥550.54.14 (cu126) +
+  NVIDIA Container Toolkit, `nvidia-smi` check, why GPU needs more than a standard image.
+- Size: venv ≈1.9 GB (Phase 0) → CPU image estimated ~2.2–2.5 GB; actual reported in Phase 8.
+
+## 14. Testing strategy (PROMPT §10)
+
+- Default `pytest`: **no paddle, no models, no GPU, no network** — fake OCR engine returns
+  canned IR. Fixtures generated in code (python-docx DOCX; reportlab text PDFs; Pillow
+  "scanned" pages) + small real samples in `tests/fixtures/real/` with license notes.
+- **Golden markdown tests** for every DOCX feature (headings, nested lists, numbered restart,
+  bold/italic runs, hyperlinks, merged-cell tables, nested tables, images, headers/footers,
+  footnotes, page breaks, text boxes, tracked changes) and PDF heuristics (headings, lists,
+  tables, 2 columns, header/footer removal, hyphenation, garbage page → OCR classification);
+  `--update-goldens` helper regenerates on purpose.
+- Unit: key gen/hash/verify, config validation, base64/size limits, magic bytes, zip-bomb,
+  classifier thresholds, renderer (escaping/tables/lists), credits, rate limiter.
+- Integration (HTTPX+ASGI): registration, key lifecycle + last-key rule, all auth failures,
+  both transports × both Accept modes, every reachable error code, usage/quota/rate-limit,
+  `SERVER_BUSY`, timeout (fake engine sleeps → worker killed → 504 → next request works).
+- Opt-in `@pytest.mark.paddle`: real PP-StructureV3 on FR + EN scanned pages (key phrases +
+  table asserted), `pytest -m paddle`.
+- `ruff` + `mypy --strict` on `app/`; coverage ≥85% excluding `engines/paddle`.
+
+## 15. Risk list
+
+| # | Risk | Impact | Mitigation |
+|---|---|---|---|
+| R-1 | paddlepaddle 3.3.x oneDNN regression (Phase 0) | OCR dead on latest | pin 3.2.2; startup smoke inference; watch PR #79916 before upgrades |
+| R-2 | RAM: ~4 GB peak/worker; dev box has 5.7 GiB | OOM/swap, slow pages | OCR_WORKERS=1 default; document ≥8 GB/worker; memory-cap tests; formula off by default |
+| R-3 | HF `main` model revisions drift | non-deterministic output over time | bake/snapshot models (R14); pin paddleocr/paddlex; golden paddle tests |
+| R-4 | LGPL deps (python-bidi, crc32c) via paddlex | D12 compliance | dynamic-use justification (§12); monitor; replaceable if needed |
+| R-5 | Classifier false pos/neg (garbled vs empty pages; vector-outlined text and wrong ToUnicode maps are undetectable) | wrong path, wasted credits | number-aware rules (§5.2); thresholds configurable + unit-tested; `TEXT_LAYER_GARBLED` hint; `pdf_mode` override; per-page method exposed |
+| R-6 | pdfplumber slow on large/complex pages | timeouts | pypdfium2 pre-pass; pdfplumber only for native pages; page limits; deadline checks |
+| R-7 | Native threads can't be killed | deadline overshoot on pathological page | bounded limits; cooperative deadline checks; documented |
+| R-8 | SQLite write contention | auth/usage latency | WAL + busy_timeout; throttled last_used_at; short transactions; 1 uvicorn worker |
+| R-9 | OCR quality: low DPI, RTL, formulas, merged tables | imperfect markdown | 200 DPI default; warnings; capabilities exposes limits; PP-OCRv3 fallback note for ar/hi |
+| R-10 | Worker crash-loop (bad model dir, OOM) | pool unhealthy | respawn backoff, /readyz red, SERVER_BUSY; clear logs |
+| R-11 | Single uvicorn worker = SPOF for rate-limit state | horizontal scaling breaks limiter | documented; RateLimiter interface → Redis when scaling out |
+| R-12 | Model download at first start (1.1 GB+; HF reachability) | slow/failed cold start | download-models CLI/init container; PADDLE_PDX_MODEL_SOURCE fallbacks; bake option |
+
+## 16. Recommendations & challenges to the prompt (explicit, within the locked stack)
+
+| # | Recommendation | Why |
+|---|---|---|
+| R1 | **Pin paddlepaddle 3.2.2** (CPU+GPU), not latest 3.3.1 | measured crash (Phase 0 §8); upstream fix unmerged; official docs recommend 3.2.x |
+| R2 | **`OCR_ENABLE_FORMULA=false` default** (upstream default is true) | +728 MB download, +~0.2 GB RAM, idle cost on formula-free business docs; opt-in via env; per-request enable → 422 when disabled (prompt rule kept) |
+| R3 | **reportlab** (BSD) for PDF fixtures, not fpdf2 | fpdf2 is LGPL-3.0-only; keeps the tree clean even dev-side |
+| R4 | **Hardened lxml parser**, not defusedxml | `defusedxml.lxml` is deprecated upstream; lxml already required; explicit parser flags audited in tests |
+| R5 | **`OCR_MAX_LOADED_LANGUAGES=1` default**, preload only default language | each pipeline ≈1.6 GB resident (measured); LRU >1 risks OOM on ≤8 GB hosts |
+| R6 | `OCR_DEFAULT_LANGUAGE=fr` — **approved 2026-12-10** | prompt leaves it open; `fr` selects the shared Latin model, which also reads English (mixed FR/EN docs), unlike `en` |
+| R7 | **Reject** `data:` URI prefixes (vs strip) | stricter, simpler, clear error message; documented choice per PROMPT §4 |
+| R8 | **Custom stdlib supervisor** (multiprocessing+pipes), no new dependency | prompt allows a justified small dep; stdlib suffices and keeps the tree lean |
+| R9 | IR = **dataclasses**, Pydantic only at the boundary | internal perf + picklability; prompt allows either |
+| R10 | **pypdfium2 pre-pass** for classification; pdfplumber only on native pages | pdfminer is slow; scanned pages skip it entirely (big hybrid-PDF win) |
+| R11 | Credits as `Integer`; `UTCDateTime` over `DateTime(timezone=True)` | credits are always whole (`ceil`); timestamptz on PostgreSQL, UTC-normalized everywhere |
+| R12 | GFM pipe tables **only with a real header signal** (DOCX `tblHeader`/`tblLook firstRow`, PDF bold/filled first row); otherwise HTML (or flattened+warning). **Product decision:** OCR tables will always come out as HTML `<table>` | GFM requires a header; PP-StructureV3 never emits `<th>`; avoids inventing structure (rule 6). Alternative: always treat row 1 as header (pipe tables everywhere, wrong on header-less tables). **Approved 2026-12-10** |
+| R13 | GPU image = slim python base + bundled-CUDA wheel (no full CUDA base) | smaller image; wheel bundles CUDA/cuDNN; needs only driver + toolkit; verify in Phase 8 |
+| R14 | **Bake/snapshot models** for production determinism | PaddleX fetches HF `main`; revision drift would change output (R-3) |
+| R15 | Keep textline-orientation ON (upstream default; 7 MB model), not exposed per-request | cheap, handles rotated lines; prompt's option list unchanged |
+| R16 | Add `python-multipart` (Apache-2.0) | required by FastAPI for D3 multipart; was implicit in prompt |
+| R17 | **Context-sensitive Markdown escaping** + always escape `<`/entity `&` (§4) | blanket escaping of `- + ! ( )` makes prose unreadable; unescaped `<` is an XSS vector through the frontend |
+| R18 | **Link scheme allowlist** (http/https/mailto/#) | document hyperlinks are attacker-controlled (`javascript:`) |
+| R19 | **Positional API key parsing**; `public_id` alnum-only (§8) | `token_urlsafe` and the prefix contain `_`; split-on-`_` mis-parses |
+| R20 | **OCR admission per request with an exclusive worker lease**; queue wait bounded separately (`OCR_QUEUE_WAIT_SECONDS`); OCR clock starts at lease | per-page queueing made a 10-page PDF exceed `OCR_QUEUE_MAX`; a timeout must never kill another request's job |
+| R21 | **`MAX_PAGES_OCR=5`, `CONVERT_TIMEOUT_SECONDS=300`** on CPU (replaces PROMPT assumed defaults — **approved 2026-12-10**) | measured 15–40 s/page: 10 pages can't finish in 120 s |
+| R22 | **`plan()` → router quota check → `execute()`** split of `ConversionService` | keeps the service DB-free while honouring the quota pre-check |
+| R23 | **Classifier rebuilt on pypdfium2 signals** (PUA/U+FFFD/controls; number-aware token check; low text only counts with an image) | `(cid:` never appears in pypdfium2 text; numeric and sparse native pages were being sent to OCR |
+| R24 | **Full OCR label map** + document-wide heading ranking by `size_hint` | spike saw `figure_title` and title-as-`paragraph_title`; unmapped text labels would spam warnings |
+| R25 | OCR tables from `block_content`; `table_res_list` only for confidence via bbox IoU | removes fragile index pairing |
+| R26 | **No `---` for page breaks**; `page_markers` is the only page separator; cross-page paragraph join on native pages | `---` per page clutters output and splits paragraphs |
+
+Assumed defaults from PROMPT §1 flagged for the record: 25 MB upload, 100 native pages,
+**10 OCR pages → 5** and **120 s timeout → 300 s** (R21, approved), credits 1.0/0.1, 3000
+words/page, monthly limit 0 (unlimited), registration true-dev/false-prod. Approved with this
+document on 2026-12-10, including the ★ defaults in §11 and R6 = `fr`.
+
+## 17. Phase gates ahead
+
+2 Foundation (compose serves /healthz, tests+lint) → 3 IR/renderer/DOCX goldens → 4 PDF native
+goldens + classifier → 5 OCR engine (fake-engine timeout/busy/crash tests; `pytest -m paddle`
+on CPU) → 6 API & auth integration → 7 usage/quota/rate-limit → 8 hardening/GPU/docs
+(clean compose → register → convert DOCX/text-PDF/scanned-PDF with curl).
+**Stop for approval after this document (Phase 0+1 gate).**

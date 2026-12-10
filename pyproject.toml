@@ -1,0 +1,84 @@
+[build-system]
+requires = ["setuptools>=80"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ocr-api"
+version = "0.1.0"
+description = "Document-to-Markdown API: DOCX/PDF/images -> GitHub-Flavored Markdown (PaddleOCR PP-StructureV3)"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "LicenseRef-Proprietary"  # commercial SaaS; third-party licenses: README table
+classifiers = ["Private :: Do Not Upload"]
+dependencies = [
+    "fastapi==0.167.0",
+    "uvicorn==0.56.0",
+    "python-multipart==0.0.34",
+    "pydantic==2.14.4",
+    "pydantic-settings==2.16.4",
+    "SQLAlchemy==2.1.10",
+    "alembic==1.20.1",
+    "anyio==4.16.0",
+    "python-docx==1.2.0",
+    "lxml==6.2.1",
+    "pdfplumber==0.11.11",
+    "pypdfium2==5.15.2",
+    "Pillow==13.0.0",
+]
+
+[project.optional-dependencies]
+# Kept separate (PROMPT D1/§10): the default test run needs NO paddle install.
+paddle = [
+    "paddlepaddle==3.2.2",  # pinned: 3.3.x oneDNN regression, see docs/paddle-notes.md §8
+    "paddleocr==3.8.0",
+    "paddlex[ocr]==3.8.0",
+]
+dev = [
+    "pytest==9.2.0",
+    "pytest-cov==7.1.0",
+    "httpx==0.29.0",
+    "ruff==0.17.7",
+    "mypy==2.4.1",
+    "reportlab==5.1.3",  # BSD; fpdf2 is LGPL-3.0-only (ARCHITECTURE R3)
+]
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["migrations", "spike", ".venv"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+ignore = ["E501"]  # line length handled by the formatter
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["B011"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["pydantic.mypy"]
+packages = ["app"]
+exclude = ["migrations", "spike"]
+
+[[tool.mypy.overrides]]
+module = ["pdfplumber.*", "pypdfium2.*", "docx.*", "reportlab.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-m 'not paddle' --strict-markers"
+markers = [
+    "paddle: opt-in tests running real PP-StructureV3 (pytest -m paddle; needs models)",
+]
+
+[tool.coverage.run]
+source = ["app"]
+omit = ["app/engines/paddle/*"]
+
+[tool.coverage.report]
+fail_under = 85  # PROMPT §10 (engines/paddle excluded above)
+exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError"]

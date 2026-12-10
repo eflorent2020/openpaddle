@@ -1,0 +1,53 @@
+# PROMPT §9 / D8: one service per hardware target, selected by Compose profile.
+# Exactly one profile must be active, otherwise both would start and fight over port 8000:
+#   cp .env.example .env        # sets COMPOSE_PROFILES=cpu; set API_KEY_PEPPER in it
+#   docker compose up --build -d                        # uses COMPOSE_PROFILES from .env
+#   docker compose --profile gpu up --build -d api-gpu  # GPU (NVIDIA driver + Container Toolkit)
+# (or set COMPOSE_PROFILES=gpu in .env). Without an active profile Compose starts nothing.
+
+x-api: &api
+  ports:
+    - "8000:8000"
+  env_file:
+    - path: .env
+      required: false
+  environment:
+    # Production-minded default: requires API_KEY_PEPPER (>= 32 chars) from .env.
+    APP_ENV: ${APP_ENV:-production}
+  volumes:
+    # Named volumes: created with the image's appuser ownership on first use
+    # (host bind mounts created by the Docker daemon would be root-owned and unwritable).
+    - data:/app/data
+    - models:/app/models
+  restart: unless-stopped
+
+services:
+  api:
+    <<: *api
+    profiles: ["cpu"]
+    build:
+      context: .
+      target: cpu
+    image: ocr-api:cpu
+
+  api-gpu:
+    <<: *api
+    profiles: ["gpu"]
+    build:
+      context: .
+      target: gpu
+    image: ocr-api:gpu
+    environment:
+      APP_ENV: ${APP_ENV:-production}
+      OCR_DEVICE: gpu:0
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+volumes:
+  data:
+  models:
