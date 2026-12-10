@@ -1,0 +1,18 @@
+# Site file for the host's shared Caddy (see DEPLOY.md). Installed as <caddy dir>/sites/ocr.caddy;
+# the main Caddyfile imports sites/*.caddy. The DNS name must point to the host before this file is
+# installed: Caddy requests the Let's Encrypt certificate as soon as it loads the site.
+ocr.pianoml.org {
+	encode zstd gzip
+
+	# Edge cap on request bodies. The app enforces the exact limit while streaming
+	# (MAX_UPLOAD_SIZE_MB=25); base64 JSON uploads are ~4/3 larger (25 MB -> ~33.4 MB) plus the
+	# envelope, hence 40MB. Raise both together.
+	request_body {
+		max_size 40MB
+	}
+
+	# `ocr-api` = the API container's alias on the shared Docker network (docker-compose.prod.yml).
+	# Conversions are synchronous and can take minutes (CONVERT_TIMEOUT_SECONDS=300): Caddy's
+	# reverse_proxy has no response timeout by default, so none is set here.
+	reverse_proxy ocr-api:8000
+}

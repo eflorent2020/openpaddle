@@ -1,0 +1,44 @@
+# Production override (see DEPLOY.md). On the server, .env sets
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml
+# so a plain `docker compose up -d` applies it.
+#
+# What it changes for the api / api-gpu services:
+# - NO published port. On a Docker host, published ports bypass the host firewall (DNAT happens before
+#   the input chain), so `8000:8000` would expose plain HTTP to the internet. The API is reachable only
+#   through the host's reverse proxy, on its shared Docker network, under the alias `ocr-api`.
+# - APP_ENV forced to production (pepper >= 32 chars required, docs off, registration off by default).
+# - Resource caps, so OCR cannot starve the other services on the host. One OCR worker peaks at
+#   ~4-5 GB (docs/paddle-notes.md §8); keep OCR_WORKERS x OCR_CPU_THREADS <= OCR_CPUS.
+# - Image from OCR_IMAGE (a CI-built registry image later; the locally built tag until then).
+
+x-api-prod: &api-prod
+  # `!reset` drops the base file's port list (Compose appends lists when merging files).
+  ports: !reset []
+  environment:
+    APP_ENV: production
+    OCR_CPU_THREADS: ${OCR_CPU_THREADS:-6}
+  mem_limit: ${OCR_MEM_LIMIT:-6g}
+  cpus: ${OCR_CPUS:-6}
+  networks:
+    default:
+    edge:
+      # The upstream name in the reverse proxy's site file (deploy/caddy/ocr.caddy).
+      aliases: ["ocr-api"]
+
+services:
+  api:
+    <<: *api-prod
+    image: ${OCR_IMAGE:-ocr-api:cpu}
+
+  api-gpu:
+    <<: *api-prod
+    image: ${OCR_IMAGE_GPU:-ocr-api:gpu}
+    environment:
+      APP_ENV: production
+      OCR_CPU_THREADS: ${OCR_CPU_THREADS:-6}
+      OCR_DEVICE: gpu:0
+
+networks:
+  edge:
+    external: true
+    name: ${EDGE_NETWORK:?set EDGE_NETWORK in .env (the reverse proxy's shared Docker network)}

@@ -27,6 +27,8 @@ docker compose up --build -d          # profile from COMPOSE_PROFILES in .env (c
 curl http://localhost:8000/healthz
 ```
 
+Production (no published port, behind the host's reverse proxy): see [DEPLOY.md](DEPLOY.md).
+
 GPU: set `COMPOSE_PROFILES=gpu` in `.env` (or `docker compose --profile gpu up --build -d api-gpu`).
 Only one profile may be active — both services publish port 8000. SQLite data and models live
 in the named volumes `data` and `models`.

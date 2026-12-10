@@ -1,0 +1,148 @@
+# Deployment
+
+How the API runs in production on a shared Docker host, behind that host's existing Caddy reverse
+proxy. Draft: images are built on the host for now; CI-built registry images come next (see the end).
+
+## How it fits on the host
+
+```
+Internet ──443──► Caddy (shared, already on the host; owns ports 80/443 + Let's Encrypt)
+                    │  imports  <caddy dir>/sites/*.caddy
+                    │  sites/ocr.caddy:  ocr.pianoml.org → ocr-api:8000
+                    ▼
+              shared Docker network (EDGE_NETWORK)
+                    │
+                    ▼
+   /opt/ocr  (Compose project "ocr")
+     api  ── alias ocr-api, port 8000 inside the network only, NO published port
+       ├─ volume ocr_data    SQLite (users, keys, usage)
+       └─ volume ocr_models  PaddleOCR models
+```
+
+- **The proxy is not ours.** The host's Caddy belongs to another deployment, which imports one site
+  file per extra service from its `sites/` directory and never writes there. We only add our own
+  file, then validate and reload. We change nothing else of that deployment.
+- **No published port.** On a Docker host, published ports are DNATed *before* the host firewall's
+  input chain, so `8000:8000` would expose plain HTTP to the internet whatever the firewall says.
+  `docker-compose.prod.yml` removes the port; the only way in is Caddy, over HTTPS.
+- **Resource caps** (`OCR_MEM_LIMIT`, `OCR_CPUS`): other services share the machine. One OCR worker
+  peaks at ~4–5 GB (`docs/paddle-notes.md` §8).
+
+Host facts this relies on (checked 2026-12-11): Debian 13 trixie (same base as our image), Docker
+29 + Compose 5.8, Caddy 2.11.9 in a container named `pianoml-edge-caddy-1`, shared network
+`pianoml-edge`, site directory `/opt/pianoml/edge/caddy/sites/` (mounted at `/etc/caddy/sites/`).
+
+| What | Where |
+|---|---|
+| Compose files + `.env` | `/opt/ocr/` |
+| Our Caddy site file | `/opt/pianoml/edge/caddy/sites/ocr.caddy` (from `deploy/caddy/ocr.caddy`) |
+| Data (SQLite) | Docker volume `ocr_data` |
+| Models | Docker volume `ocr_models` |
+
+## Prerequisites
+
+1. **DNS:** `ocr.pianoml.org` A → the host (done). Caddy asks Let's Encrypt for the certificate as
+   soon as it loads the site file, so the record must resolve first; repeated failed validations
+   hit Let's Encrypt rate limits. No AAAA record unless it points to the host too.
+2. **The proxy imports `sites/*.caddy`.** Check:
+   `grep -n 'import sites' /opt/pianoml/edge/caddy/Caddyfile` → one line. If missing, the proxy's
+   own deployment has to add it first (its maintainers own that file).
+3. **The shared network exists:** `docker network inspect pianoml-edge >/dev/null && echo ok`.
+
+## First installation (manual, until CI images)
+
+```bash
+# 1. Code (later: only the compose files, deploy/ and .env; the image comes from the registry)
+git clone <repo> /opt/ocr && cd /opt/ocr
+
+# 2. Configuration
+cp .env.example .env && chmod 600 .env
+#    then set at least (see .env.example for everything else):
+#      COMPOSE_PROJECT_NAME=ocr
+#      COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml
+#      COMPOSE_PROFILES=cpu
+#      EDGE_NETWORK=pianoml-edge
+#      API_KEY_PEPPER=<python3 -c "import secrets; print(secrets.token_urlsafe(48))">
+#    APP_ENV is forced to production by docker-compose.prod.yml. Keep the pepper safe: changing it
+#    invalidates every API key.
+
+# 3. Build and start (the entrypoint checks the configuration and migrates the database)
+docker compose build
+docker compose up -d
+docker compose ps                     # api: running, then (healthy) after the healthcheck
+docker compose logs api | tail -20    # "entrypoint: ..." lines, then uvicorn startup
+
+# 4. Publish through the proxy: install, validate, reload
+install -m 0644 deploy/caddy/ocr.caddy /opt/pianoml/edge/caddy/sites/ocr.caddy
+docker exec pianoml-edge-caddy-1 caddy validate --config /etc/caddy/Caddyfile \
+  && docker exec pianoml-edge-caddy-1 caddy reload --config /etc/caddy/Caddyfile
+
+# 5. Check
+curl -sS https://ocr.pianoml.org/healthz      # {"status":"ok"} + X-Request-ID header
+curl -sS https://ocr.pianoml.org/readyz
+```
+
+**Always `caddy validate` before `caddy reload`.** The proxy serves other sites; a broken
+`ocr.caddy` makes the reload fail for all of them (the running configuration stays in place, but no
+one can reload until the file is fixed or removed). `deploy/caddy/ocr.caddy` is validated against
+the host's Caddy version before each change.
+
+## Updating
+
+```bash
+cd /opt/ocr && git pull
+docker compose build && docker compose up -d     # recreates api only if the image/config changed
+# only if deploy/caddy/ocr.caddy changed:
+install -m 0644 deploy/caddy/ocr.caddy /opt/pianoml/edge/caddy/sites/ocr.caddy
+docker exec pianoml-edge-caddy-1 caddy validate --config /etc/caddy/Caddyfile \
+  && docker exec pianoml-edge-caddy-1 caddy reload --config /etc/caddy/Caddyfile
+```
+
+Migrations run automatically at container start (`alembic upgrade head` in the entrypoint).
+The host prunes unused images older than a week, so old builds disappear on their own; the running
+image is never removed.
+
+## Operations
+
+- **Logs:** `docker compose logs -f api` (JSON lines; the host rotates container logs).
+- **Restart:** `docker compose restart api`. Uvicorn shuts down gracefully (30 s).
+- **Backups:** the host's backup job does not cover us. Until `python -m app.cli backup-db`
+  exists (Phase 6), take an online-safe SQLite copy:
+
+  ```bash
+  docker compose exec -T api python -c \
+    "import sqlite3; s=sqlite3.connect('/app/data/app.db'); d=sqlite3.connect('/app/data/backup.db'); s.backup(d); d.close()"
+  docker compose cp api:/app/data/backup.db ./ocr-$(date +%F).db && docker compose exec -T api rm /app/data/backup.db
+  ```
+- **Users and keys:** registration is off in production. Users are created with the admin CLI
+  (`docker compose exec api python -m app.cli create-user …`, Phase 6).
+- **Models (Phase 5):** downloaded once into `ocr_models` with
+  `docker compose exec api python -m app.cli download-models`; workers never download on their own
+  (ARCHITECTURE §6.2).
+
+## Removing it
+
+```bash
+rm /opt/pianoml/edge/caddy/sites/ocr.caddy
+docker exec pianoml-edge-caddy-1 caddy validate --config /etc/caddy/Caddyfile \
+  && docker exec pianoml-edge-caddy-1 caddy reload --config /etc/caddy/Caddyfile
+cd /opt/ocr && docker compose down            # add -v to delete the data and models volumes too
+```
+
+## Security notes
+
+- Only Caddy is exposed; the API container has no published port (see above).
+- The shared network is flat: containers on it can reach each other's internal ports. Nothing on our
+  side listens anywhere but 8000, and the database is a file inside our volume.
+- `.env` holds the pepper: `chmod 600`, never committed, backed up separately from the data.
+- Caddy forwards the client address in `X-Forwarded-For`; the API does not use it (rate limits are
+  per API key).
+
+## Next: CI-built images
+
+Planned: GitHub Actions builds the CPU image on each merge and pushes it to a registry (GHCR). Then:
+
+- `OCR_IMAGE=ghcr.io/<owner>/<repo>:<tag>` in `.env` (docker-compose.prod.yml already reads it);
+- the host needs only the compose files, `deploy/caddy/ocr.caddy` and `.env`, not the source tree;
+- updating becomes `docker compose pull && docker compose up -d`;
+- the image is ~2 GB (paddle stack), so tags should be pruned in the registry.
