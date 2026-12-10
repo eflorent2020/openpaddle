@@ -806,7 +806,8 @@ No AGPL/GPL runtime dependencies (explicitly no PyMuPDF, pymupdf4llm, pandoc, Gh
   the cu126 index — the wheel bundles CUDA 12.6/cuDNN 9.5, so no full CUDA base image is needed;
   R13, build verified in Phase 8). Non-root user, `tini` as PID 1,
   `exec uvicorn app.main:create_app --factory --workers 1 --timeout-graceful-shutdown 30`;
-  the paddle image adds `libgl1 libglib2.0-0t64` (the non-headless cv2 links libGL/glib)
+  the paddle image adds `libgomp1` (paddle's OpenMP runtime) and `libgl1 libglib2.0-0t64` (the
+  non-headless cv2 links libGL/glib) — all three verified missing from `python:3.13-slim`
   (factory: importing `app.main` has no side effects), healthcheck on `/readyz`.
 - Models: **not baked by default**; `python -m app.cli download-models` into the `models`
   volume (`OCR_MODEL_DIR`) at first start / init container; build arg can bake them for

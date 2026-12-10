@@ -66,6 +66,12 @@ GPU runtime requirements (*docs*, PaddleOCR `paddlepaddle_installation.en.md`):
   them → `import cv2` fails. The CPU image installs `libgl1 libglib2.0-0t64` (trixie names).
   Verified in a throwaway `python:3.13-slim` image with only the pinned wheel: without the
   packages `ImportError: libGL.so.1: cannot open shared object file`; with them `cv2 OK 4.10.0`.
+- **paddlepaddle itself needs `libgomp1`** (OpenMP runtime), also absent from slim images:
+  in the first full CPU image (built 2026-12-10, before these fixes) `import paddle` failed
+  with `libgomp.so.1: cannot open shared object file`. Installing `libgomp1` fixed it, then
+  `cv2` failed on `libGL.so.1` until `libgl1 libglib2.0-0t64` were added; with all three,
+  `from paddleocr import PPStructureV3` imports cleanly (paddle 3.2.2, paddleocr 3.8.0,
+  cv2 4.10.0). The CPU image installs all three when `WITH_PADDLE=true`.
 - Full audit of the pinned dependency tree: README license table (Phase 8).
 
 ## 2. Environment & install (reproduction)
