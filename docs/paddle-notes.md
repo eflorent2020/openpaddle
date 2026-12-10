@@ -41,9 +41,32 @@ GPU runtime requirements (*docs*, PaddleOCR `paddlepaddle_installation.en.md`):
   per D12 only if dynamically used + justified: it is imported as a normal Python module
   (dynamic linking equivalent), unmodified, replaceable. Justify in README license table.
 - `crc32c 2.9.post0` — **LGPL-2.1-or-later** (checksums in download stack). Same treatment.
+- `cssutils 2.15.0` and `encutils 1.0.0` — **LGPL-3.0-or-later** (pulled in by `premailer`, a
+  paddlex `ocr` extra used for HTML/Word export helpers we don't call). Same dynamic-use
+  treatment as python-bidi; listed in ARCHITECTURE §12. (Missed in the first audit.)
 - `certifi` — MPL-2.0 (file-level copyleft, CA bundle; fine for SaaS, note it).
 - `tqdm` — MPL-2.0 AND MIT (dual; choose MIT).
-- Full audit of the pinned dependency tree belongs to Phase 1/2 (README license table).
+- **Native libraries bundled inside `opencv-contrib-python` 4.10.0.84** (the wheel's
+  `opencv_contrib_python.libs/`, inspected): FFmpeg (`libavcodec/avformat/avutil/swscale/
+  swresample`, LGPL-2.1+ builds), Qt5 (`libQt5Core/Gui/Widgets/Test/XcbQpa`, LGPL-3.0),
+  `libxcb-*`/`libX11-xcb`, `libvpx` (BSD), OpenBLAS (BSD), libpng, `libgfortran` (GPL-3.0 **with
+  the GCC Runtime Library Exception** — not copyleft for linked programs), `libquadmath`
+  (LGPL-2.1), and **OpenSSL 1.1** (`libssl.so.1.1`/`libcrypto.so.1.1`, end-of-life since
+  2023-09; `readelf -d`: a direct dependency only of the bundled FFmpeg `libavformat`, which
+  `cv2.abi3.so` links). All are shared objects loaded dynamically and shipped unmodified, so the LGPL
+  terms are met by documenting them and keeping them replaceable.
+- **The headless wheel is not an option (tested, §11):** `opencv-contrib-python-headless`
+  drops Qt5 and the X11 libraries but still bundles FFmpeg, OpenSSL 1.1, libgfortran and
+  libquadmath — and **PaddleX refuses to start with it**: `paddlex/utils/deps.py` checks the
+  `ocr` extra by looking up the distribution name `opencv-contrib-python` via
+  `importlib.metadata`, so PP-StructureV3 raises `DependencyError` at construction even
+  though `cv2` imports fine and `pip check` is clean. Keep the non-headless wheel.
+- **Docker consequence:** the non-headless `cv2.abi3.so` links against system `libGL.so.1`,
+  `libglib-2.0.so.0`, `libX11`, `libxcb` (ldd). `python:3.13-slim` (Debian trixie) has none of
+  them → `import cv2` fails. The CPU image installs `libgl1 libglib2.0-0t64` (trixie names).
+  Verified in a throwaway `python:3.13-slim` image with only the pinned wheel: without the
+  packages `ImportError: libGL.so.1: cannot open shared object file`; with them `cv2 OK 4.10.0`.
+- Full audit of the pinned dependency tree: README license table (Phase 8).
 
 ## 2. Environment & install (reproduction)
 
@@ -168,8 +191,9 @@ predict(input, *, use_doc_orientation_classify=None, use_doc_unwarping=None,
 
 ## 5. Real result structure (measured — artifacts in `spike/output/{en,fr}/`)
 
-`predict()` yields one result object per page (type `PPStructureV3Result`, a dict-like
-`paddlex` Result). `save_to_json` writes `<input_stem>_res.json` with the result dict at the
+`predict()` yields one result object per page (type **`LayoutParsingResultV2`** — the class
+name printed by every run; an earlier draft of this note said `PPStructureV3Result`, which was
+wrong — a dict-like `paddlex` Result). `save_to_json` writes `<input_stem>_res.json` with the result dict at the
 **top level** (no `res` wrapper in the file; `res.print()` shows a `{'res': …}` wrapper).
 
 **Top-level keys observed** (EN page, formula/seal/chart off):
@@ -217,8 +241,27 @@ parsing_res_list, table_res_list, overall_ocr_res
   levels), tables wrapped in `<div style="text-align: center;">` + raw HTML, captions centered
   divs, footers dropped via `markdown_ignore_labels`. Confirms PROMPT §2.2: map blocks to our
   own IR and render ourselves.
-- Quality notes: near-perfect text; recurring `API`→`APl` (I/l) confusion; FR line-join lost a
+- Quality notes (clean synthetic pages — see §11 for degraded/borderless/multi-page): near-perfect text; recurring `API`→`APl` (I/l) confusion; FR line-join lost a
   space once ("progresséde"). Adapter should keep line text as recognized (no invented fixes).
+
+### 5.1 Text-box height vs font size (calibration for heading ranking)
+
+`overall_ocr_res.rec_boxes` heights compared with the known render sizes in
+`spike/make_samples.py` (clean EN + FR pages, 25 lines whose size is unambiguous):
+
+| font px | n | box height / font size (median, min–max) |
+|---|---|---|
+| 24 | 2 | 1.19 (1.13–1.25) |
+| 30 | 13 | 1.10 (1.00–1.17) |
+| 32 | 2 | 1.14 (1.13–1.16) |
+| 38 | 6 | 1.16 (1.00–1.21) |
+| 52 | 2 | 1.14 (1.12–1.17) |
+| **all** | 25 | **1.13 (1.00–1.25)** |
+
+The ratio does not drift with size (24–52 px), so OCR font size ≈ box height / 1.13, ±11 %
+(lines with/without ascenders/descenders). ARCHITECTURE §3 uses this to put OCR and native
+PDF headings on one scale (`OCR_BOX_TO_FONT_RATIO`), with a 15 % cluster tolerance.
+Caveat: one font family (DejaVu Sans); re-check on the Phase 5 real samples.
 
 ## 6. Model cache & environment variables (verified in `paddlex/utils/cache.py`, `flags.py`, `official_models.py`)
 
@@ -231,6 +274,24 @@ parsing_res_list, table_res_list, overall_ocr_res
   logic built in. `PADDLE_PDX_HUGGING_FACE_ENDPOINT` (default `https://huggingface.co`) for mirrors.
 - Other useful flags: `PADDLE_PDX_ENABLE_MKLDNN_BYDEFAULT` (True), `PADDLE_PDX_DISABLE_DEVICE_FALLBACK`,
   `PADDLE_PDX_INFER_BENCHMARK` / `PIPELINE_BENCHMARK` (built-in benchmarking), `PADDLE_PDX_PDF_RENDER_SCALE` (2.0).
+### 6.1 Download behaviour (verified in `paddlex/inference/utils/official_models.py`)
+
+- **There is no offline switch.** `_ModelManager._get_model_local_path()` uses a model iff
+  `<cache>/official_models/<name>/` **exists** (existence only — no checksum or completeness
+  check). On a miss it takes a file lock, builds the hoster list (connectivity `HEAD` probes
+  to HuggingFace, AIStudio, ModelScope, BOS unless `PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK`),
+  and downloads; with no reachable hoster it raises `Exception("No available model hosting
+  platforms detected…")`. A full cache hit performs **no network access** (hosters are built
+  lazily).
+- Downloads go to a `tempfile.TemporaryDirectory()` and are then `shutil.move`d into the
+  cache. Across filesystems (container `/tmp` → models volume) `move` copies file by file,
+  so an interrupted copy leaves a partial directory that the existence check later treats as
+  complete. Mitigation: point `TMPDIR` at a directory on the cache's filesystem during
+  `download-models` (the move becomes an atomic rename).
+- Consequence for the product (ARCHITECTURE §6.2): workers must never trigger downloads.
+  `download-models` writes a manifest of the model directories; workers verify it before
+  importing paddle and fail fast otherwise.
+
 - For the product: `OCR_MODEL_DIR` should map to `PADDLE_PDX_CACHE_HOME` (set **before** importing
   paddlex — flags are read at import time), and `download-models` CLI can pre-fetch via
   `paddlex.inference.utils.official_models` or a dummy pipeline init.
@@ -256,10 +317,20 @@ parsing_res_list, table_res_list, overall_ocr_res
 
 ## 7. Language → model mapping (verified in installed code, `_get_ocr_model_names`, pp_structurev3.py:530–690)
 
-**Auto `ocr_version` selection** (when `ocr_version=None`):
-- `lang ∈ {ch, chinese_cht, en, japan, korean, th, el} ∪ LATIN_LANGS ∪ {ru, be, uk}` → **PP-OCRv5**
-- `lang ∈ LATIN ∪ ARABIC{ar,fa,ug,ur} ∪ CYRILLIC{ru,rs_cyrillic,be,bg,uk,mn,abq,ady,kbd,ava,dar,inh,che,lbe,lez,tab} ∪ DEVANAGARI{hi,mr,ne,bh,mai,ang,bho,mah,sck,new,gom,sa,bgc} ∪ {ch,en,korean,japan,chinese_cht,te,ka,ta}` → **PP-OCRv3**
-- anything else → constructor raises `ValueError` ("No models are available for the language …").
+**Auto `ocr_version` selection** (when `ocr_version=None`; source read top to bottom — the
+branches are an ordered `if / elif / else`, so the first match wins):
+
+1. `lang is None` → treated as `"ch"`.
+2. **PP-OCRv5** if `lang` ∈ {`ch`, `chinese_cht`, `en`, `japan`, `korean`, `th`, `el`} ∪ LATIN_LANGS ∪
+   ESLAV_LANGS {`ru`, `be`, `uk`}.
+3. **else PP-OCRv3** if `lang` ∈ LATIN_LANGS ∪ ARABIC {`ar`, `fa`, `ug`, `ur`} ∪ CYRILLIC
+   {`ru`, `rs_cyrillic`, `be`, `bg`, `uk`, `mn`, `abq`, `ady`, `kbd`, `ava`, `dar`, `inh`, `che`,
+   `lbe`, `lez`, `tab`} ∪ DEVANAGARI {`hi`, `mr`, `ne`, `bh`, `mai`, `ang`, `bho`, `mah`, `sck`,
+   `new`, `gom`, `sa`, `bgc`} ∪ {`ch`, `en`, `korean`, `japan`, `chinese_cht`, `te`, `ka`, `ta`}.
+   Because step 2 already caught Latin, ESLAV and the CJK/en codes, **only these actually
+   reach v3**: Arabic-script, non-ESLAV Cyrillic, Devanagari, and `te`/`ka`/`ta`.
+4. **else** (unknown code) → `(None, None)` → the constructor raises `ValueError("No models are
+   available for the language …")`.
 
 **PP-OCRv5 branch** (det always `PP-OCRv5_server_det`):
 
@@ -304,6 +375,11 @@ NotImplementedError: (Unimplemented) ConvertPirAttribute2RuntimeAttribute not su
   [#79926](https://github.com/PaddlePaddle/Paddle/issues/79926) (PPStructureV3 crash);
   fix PR [#79916](https://github.com/PaddlePaddle/Paddle/pull/79916) still **open/unmerged** (checked 2026-12-10).
 - Triggered by MKL-DNN/oneDNN (default ON for CPU) on PIR-format models (PP-DocLayout_plus-L here).
+- **Evidence:** the original 3.3.1 crash log was overwritten by the 3.2.2 re-run; the crash was
+  **reproduced** in the follow-up (§11) with the 3.3.1 wheel shadowing the venv via `PYTHONPATH`
+  (models cached): init 9.9 s, then the identical `NotImplementedError` at
+  `onednn_instruction.cc:116` → `spike/output/en_paddle331.log`. The MKLDNN-off attempt is in
+  `spike/output/en_nomkldnn.log`.
 - Disabling MKLDNN (`enable_mkldnn=False`) is **not a viable workaround on 3.3.1**: layout detection
   then passes, but PP-OCRv5_server_det attempts a **20 GB allocation**
   (`ResourceExhaustedError: Fail to alloc memory of 20150747136 size`) — measured in this spike.
@@ -332,8 +408,14 @@ region detection ON, textline orientation ON (default). Runs memory-capped via
 Cold-start download: ~1.1 GB of models took ~11 min from HuggingFace (~1.5 MB/s here).
 Import time (`import paddle, paddleocr, paddlex`): 3.6–4.4 s.
 
-**Sizing implications:** one worker ≈ **3.6–4.0 GB peak RSS** with tables enabled (formula ON
-adds ~0.2 GB) → `OCR_WORKERS=1` on ≤8 GB machines; recommend ≥8 GB RAM per worker + headroom.
+**Caveat — these memory figures are lower bounds.** Every run swapped (VmSwap 0.5–1.3 GB at
+the end), and `VmHWM` only counts pages resident at the peak: pages evicted to swap at that
+moment are not included, so the true working set is somewhere between `VmHWM` and
+`VmHWM + VmSwap` (≈ 3.6–5.2 GB here). Re-measure on a host with ≥ 8 GB free (no swapping) in
+Phase 5/8 before sizing production.
+
+**Sizing implications:** one worker ≈ **3.6–4.0 GB peak RSS, as a lower bound** with tables
+enabled (formula ON adds ~0.2 GB) → `OCR_WORKERS=1` on ≤8 GB machines; recommend ≥8 GB RAM per worker + headroom.
 Per-page CPU time on this (RAM-starved, swapping) machine: ~15 s plain text page, ~27–40 s with a
 table (stable across repeated calls — the spread tracks system load, not warmup); a proper server
 should be several× faster — re-measure in Phase 5/8 on target hardware.
@@ -372,4 +454,45 @@ PADDLE_PDX_CACHE_HOME=$PWD/models .venv/bin/python spike/run_ppstruct.py \
 #   --repeat 2           (warm second-page timing)
 #   --no-mkldnn          (3.3.1 workaround attempt — fails, see §8)
 .venv/bin/python spike/inspect_api.py     # signatures + lang mapping + cache env var
+# follow-up runs (§11): samples first, then one run each, memory-capped
+.venv/bin/python spike/make_samples.py
+#   fr_as_en       sample_fr.png             --lang en
+#   en_borderless  sample_en_borderless.png  --lang en
+#   fr_scan        sample_fr_scan.jpg        --lang fr
+#   multipage      sample_multipage.tiff     --lang fr
+#   en_paddle331   sample_en_table.png       --lang en   with PYTHONPATH=<extracted 3.3.1 wheel>
+# each: systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=3G \
+#         .venv/bin/python spike/run_ppstruct.py <image> --lang <l> --out spike/output/<name>
 ```
+
+## 11. Follow-up runs (Phase 0/1 review, 2026-12-10)
+
+Same machine and conditions as §8 (paddlepaddle 3.2.2, CPU, 8 threads, MKLDNN on, tables
+on, memory-capped, swapping — memory numbers are lower bounds, §8).
+
+| Run | Sample | init | predict | VmHWM | Result |
+|---|---|---|---|---|---|
+| `fr_as_en` | clean FR page, `lang=en` | 10.5 s | 20.2 s | 3.72 GB | 34/35 accented chars right; one miss (`grâce` → `grace`); otherwise identical to `lang=fr` |
+| `en_borderless` | EN page, **borderless** table | 10.0 s | 21.5 s | 3.43 GB | 6×4 table reconstructed **exactly** (wireless path); `<tbody>`, still no `<th>` |
+| `fr_scan` | FR page degraded (skew 0.8°, blur, noise, grey, JPEG q55) | 8.5 s | 16.2 s | 3.64 GB | recognized text **identical** to the clean page (15/15 lines, mean score 0.991); **footer labelled `image`** instead of `footer` (text in `block_content`) |
+| `multipage` | 2-page TIFF (FR + EN borderless) | — | 30.0 s | 3.60 GB | **2 results**, `page_index` 0/1, `page_count` 2, full layouts on both → PaddleX reads multi-page TIFF natively (D6 verified) |
+| `en_paddle331` | EN table page, paddlepaddle **3.3.1** | 9.9 s | crash | 1.60 GB | oneDNN `NotImplementedError` reproduced (§8) |
+
+Conclusions:
+1. **R6 (`fr` default) confirmed by measurement**: `en` (CJK+EN server model) drops some French
+   accents; `fr` (Latin mobile model) read every accent on both clean and degraded pages. The
+   9 MB mobile model is *not* the weak link on these samples.
+2. **Degradation tolerance is good** at office-scanner quality; the visible failure is a
+   *layout* error (footer → `image`), not a recognition error. The adapter must therefore keep
+   an `image` block's text (`ocr_text`), and cross-page repeated-line detection (ARCHITECTURE
+   §5.2) should also run on OCR pages to recover headers/footers.
+3. **Borderless tables work** on a clean layout; header rows are still never marked (`<th>`),
+   consistent with R12.
+4. Multi-page TIFF needs no Pillow frame splitting for OCR; Pillow is still used to count
+   frames and enforce the per-frame pixel budget *before* inference (ARCHITECTURE §8).
+5. **OpenCV headless swap tested and rejected** (§1): PaddleX raises `DependencyError` at
+   construction (`PP-StructureV3 requires additional dependencies`) because its extra check
+   looks up `opencv-contrib-python` by distribution name. Spike venv restored to the
+   non-headless wheel afterwards.
+6. Still synthetic: all samples are rendered with one font family. Real-world scans
+   (`tests/fixtures/real/`, Phase 5) remain the acceptance test.

@@ -116,15 +116,20 @@ class BlockMeta:
     confidence: float | None = None     # OCR only; aggregated REAL scores; never invented
 @dataclass
 class Heading:    meta: BlockMeta; level: int; inlines: list[Inline]        # level 1..6
-                  size_hint: float | None = None   # points. PDF: font size; OCR: median text-line
-                                                   # height px × 72 / raster DPI (PDF pages) or
-                                                   # image DPI metadata, else 200 (image inputs),
-                                                   # so hybrid PDFs rank in one unit. Used by
-                                                   # assign_heading_levels(); None for DOCX.
+                  size_hint: float | None = None   # estimated font size in points.
+                                                   # PDF native: the font size.
+                                                   # OCR: median text-box height px
+                                                   #   / OCR_BOX_TO_FONT_RATIO (1.13, measured,
+                                                   #   paddle-notes §5.1) × 72 / DPI (raster DPI
+                                                   #   for PDF pages; image DPI metadata, else
+                                                   #   200, for image inputs).
+                                                   # Same unit for both sources, so hybrid PDFs
+                                                   # rank together. None for DOCX.
 @dataclass
 class Paragraph:  meta: BlockMeta; inlines: list[Inline]
 @dataclass
-class ListItem:   blocks: list[Block]; level: int                          # nesting via ListBlock inside
+class ListItem:   blocks: list[Block]        # nesting = a ListBlock among the item's blocks;
+                                             # depth is structural, never stored separately
 @dataclass
 class ListBlock:  meta: BlockMeta; ordered: bool; start: int; items: list[ListItem]
 @dataclass
@@ -136,7 +141,9 @@ class Image:      meta: BlockMeta; asset_id: str; alt: str; ocr_text: str | None
 @dataclass
 class CodeBlock:  meta: BlockMeta; text: str; language: str | None = None
 @dataclass
-class Formula:    meta: BlockMeta; latex: str | None; text: str | None     # exactly one set
+class Formula:    meta: BlockMeta; kind: Literal["latex", "text"]; content: str
+                  # one field + discriminator: the "exactly one of latex/text" invariant
+                  # is enforced by the type (empty content → the extractor emits nothing)
 @dataclass
 class Quote:      meta: BlockMeta; blocks: list[Block]
 @dataclass
@@ -158,7 +165,7 @@ class PageInfo:
     width: int; height: int               # PDF: points (text) / pixels (ocr); image: pixels
     mean_confidence: float | None = None  # OCR pages only; mean of real line scores
 @dataclass
-class Warning:
+class ConversionWarning:   # not `Warning`: that shadows the Python builtin
     code: str; message: str; page_number: int | None = None
 @dataclass
 class DocMetadata:
@@ -178,14 +185,14 @@ class Document:
     blocks: list[Block]
     pages: list[PageInfo]
     metadata: DocMetadata
-    warnings: list[Warning]
+    warnings: list[ConversionWarning]
     assets: list[Asset]
 ```
 
 Rules:
 - `confidence`/`mean_confidence` come only from real engine scores (line scores inside a block
   bbox; table cell scores for tables). No scores → `None`. Never fabricated (PROMPT rule 6).
-- Unknown/unsupported structures → plain `Paragraph` + `Warning` (codes in §9.5), never a failure.
+- Unknown/unsupported structures → plain `Paragraph` + `ConversionWarning` (codes in §9.5), never a failure.
 - `Header`/`Footer`/`Footnote` blocks live at document level (appended after body blocks);
   the renderer decides placement (§4).
 - Warning codes (initial set): `TEXTBOX_FLATTENED`, `EQUATION_FLATTENED`, `TRACKED_CHANGES_ACCEPTED`,
@@ -195,7 +202,9 @@ Rules:
   `TEXT_LAYER_GARBLED`.
 - **Heading levels for PDF/OCR** (`documents/headings.py`, shared): extractors emit `Heading`
   with `size_hint`; after page assembly, `assign_heading_levels(document)` clusters distinct
-  `size_hint` values (values within 10 % merged), ranks them descending and maps rank → level
+  `size_hint` values (values within 15 % merged — wider than the ±11 % spread of the
+  measured box-to-font ratio, so one OCR heading level does not split in two), ranks them
+  descending and maps rank → level
   1..4 (an OCR `doc_title` is pinned to level 1 and ranked titles start at 2). Deterministic,
   document-wide (not per page). DOCX levels come from styles/outline and are not re-ranked.
 
@@ -242,7 +251,7 @@ to single spaces (except code/pre); exactly one blank line between blocks; trail
     alternative — always treating the first row as a header — would produce pipe tables
     everywhere but invents structure on header-less tables (rule 6).
 - **Code**: fenced ``` with language when known; fence length > longest internal run.
-- **Formula**: `latex` → `$$…$$` (display) when non-empty; else `text` as paragraph.
+- **Formula**: `kind="latex"` → `$$…$$` (display); `kind="text"` → plain paragraph.
   (GFM math is a de-facto extension; documented in README limitations.)
 - **Quote**: `> ` prefix per line.
 - **Images** (`options.images`): `none` → drop image, keep `ocr_text` as paragraph if present;
@@ -383,7 +392,10 @@ pypdfium2 textpage char counts drive classification; pdfplumber parses **only na
     ≥ 2 rows × 2 cols and cell-fill ratio ≥ 0.5 (confidence check); table region chars removed
     from paragraph flow. `is_header` only from the bold/fill first-row signal (§4 Tables).
   - **Header/footer**: lines repeating (normalized text) in top/bottom 8% band on ≥ 60% of
-    pages (≥ 2 pages) → Header/Footer blocks, removed from body.
+    pages (≥ 2 pages) → Header/Footer blocks, removed from body. The same pass runs on **OCR
+    pages too** (over paragraphs and image `ocr_text` in the bands): PP-StructureV3 sometimes
+    mislabels a footer (seen as `image` on a degraded scan, paddle-notes §11), and repetition
+    across pages is a label-independent signal.
   - De-hyphenate line-end hyphens when the joined word is alphabetic; join wrapped lines with
     a single space.
 - **Rasterizer**: pypdfium2, only OCR pages, one at a time, `PDF_RASTER_DPI=200` default;
@@ -412,8 +424,8 @@ committed spike JSON is mapped explicitly.
 | `figure_title`, `figure_table_chart_title` | Paragraph (caption kept in reading order; no styling invented) | – |
 | `algorithm` | CodeBlock (text as recognized, no language) | – |
 | `table` | Table from **`block_content`** HTML (§ table sourcing below) | – |
-| `image`, `chart`, `seal` | Image (crop of the page image by bbox → asset) + `ocr_text` when the region holds OCR lines | – |
-| `formula` | Formula(latex) when the formula sub-module is enabled; otherwise Image crop | `UNSUPPORTED_REGION` when disabled |
+| `image`, `chart`, `seal` | Image (crop of the page image by bbox → asset) + `ocr_text` = the block's text (`block_content`, else OCR lines inside the bbox). Phase 0 follow-up: on a degraded scan the page **footer came back as `image`** with its text in `block_content`, so the text must never be dropped (`images=none` keeps it as a paragraph, §4) | – |
+| `formula` | Formula(kind="latex") when the formula sub-module is enabled; otherwise Image crop | `UNSUPPORTED_REGION` when disabled |
 | `formula_number` | Paragraph (the literal `(n)` as recognized) | – |
 | `header`, `header_image` | Header | – |
 | `footer`, `footer_image`, `number` (page numbers) | Footer | – |
@@ -469,7 +481,20 @@ committed spike JSON is mapped explicitly.
 
 - **Start**: `spawn` context; `OCR_WORKERS` processes (default 1). Each sets
   `PADDLE_PDX_CACHE_HOME` before imports, builds pipelines for `OCR_PRELOAD_LANGUAGES`,
-  sends `ready` on its duplex `Pipe`. `/readyz` green only when **all** workers ready.
+  sends `ready` on its duplex `Pipe`.
+- **Readiness** (`/readyz`):
+  | Pool state | `/readyz` | `checks.ocr_pool` |
+  |---|---|---|
+  | initial model load not finished (any worker) | 503 | `loading` |
+  | all workers ready | 200 | `ok` |
+  | ≥ 1 worker respawning after a kill/crash, initial load done | **200** | `degraded` |
+  | crash-loop (≥ 3 exits in 60 s) or start-up load failed | 503 | `unhealthy` |
+
+  Rationale for 200 while respawning: a respawn takes the measured 10–20 s model load
+  (Phase 0 §8); native DOCX/PDF requests are unaffected and OCR requests simply wait for a
+  lease (bounded by `OCR_QUEUE_WAIT_SECONDS`). Flapping to 503 would make a load balancer or
+  orchestrator pull a healthy instance after every OCR timeout. `degraded` is visible to
+  monitoring.
 - **Unit of admission = one request, which leases one worker exclusively.** A request with
   ≥ 1 OCR unit asks for a worker lease; while it holds the lease it sends its pages **one at a
   time** (bounded memory) to that worker, then releases it. No fan-out of one request over
@@ -514,6 +539,21 @@ committed spike JSON is mapped explicitly.
 - **Shutdown (SIGTERM)**: uvicorn graceful → stop accepting (readiness off), drain in-flight up
   to `--timeout-graceful-shutdown` (30 s), send `shutdown` to workers, terminate stragglers,
   close DB. Model loading at startup is bounded (120 s) → failure = unhealthy, not hang.
+- **Workers never download models** (paddle-notes §6.1). PaddleX 3.8.0 has no offline flag:
+  a model is used iff `<cache>/official_models/<name>/` exists, otherwise it probes 4 hosters
+  and downloads (~11 min cold, Phase 0). So:
+  - `python -m app.cli download-models` builds each pipeline for every code in
+    `OCR_PRELOAD_LANGUAGES ∪ OCR_LANGUAGES` with the server's sub-module settings, then
+    writes `<OCR_MODEL_DIR>/manifest.json` = {config fingerprint (paddleocr/paddlex versions,
+    enabled sub-modules, language list), model directories present}. It sets `TMPDIR` to
+    `<OCR_MODEL_DIR>/.tmp` so PaddleX's temp-dir → cache `shutil.move` is a same-filesystem
+    rename: an interrupted download cannot leave a partial model directory that later looks
+    complete (a cross-filesystem move copies file by file).
+  - Each worker, **before importing paddle**, checks that the manifest exists, matches the
+    current fingerprint, and that every listed directory exists. Otherwise it reports
+    `start-up load failed` (`/readyz` 503 `unhealthy`, log: "models missing or stale — run
+    download-models") within seconds instead of downloading inside the 120 s start budget.
+  - Phase 5 test: an empty model dir → worker fails fast, no network access attempted.
 
 ## 7. Data model & SQLite strategy
 
@@ -745,10 +785,11 @@ Runtime (pinned; versions verified on PyPI 2026-12-10):
 | paddleocr | 3.8.0 | Apache-2.0 | PP-StructureV3 (D7) |
 | paddlex[ocr] | 3.8.0 | Apache-2.0 | pipeline backend of paddleocr |
 | paddlepaddle | **3.2.2 pinned** | Apache-2.0 | inference engine; 3.3.x CPU regression (Phase 0 §8) |
-| opencv-contrib-python | 4.10.0.84 (paddlex pin) | Apache-2.0 | image ops inside paddlex |
+| opencv-contrib-python | 4.10.0.84 (paddlex pin) | Apache-2.0; **bundles** FFmpeg (LGPL-2.1+), Qt5 (LGPL-3.0), libquadmath (LGPL-2.1), libgfortran (GPL-3.0 + GCC runtime exception), OpenSSL 1.1 (EOL) ⚠ | image ops inside paddlex. Must be the **non-headless** wheel: paddlex's runtime check rejects `-headless` (tested, paddle-notes §1). Bundled libs are unmodified shared objects (LGPL met by notice + replaceability); the EOL OpenSSL 1.1 is a direct dependency only of the bundled FFmpeg `libavformat` (verified with `readelf -d`; `cv2` itself needs only `libavformat`), i.e. network/container I/O for video — never reached by image-only use (inferred from the call path, not audited) |
 | numpy / scipy / scikit-learn | 2.3.5 / 1.18.1 / 1.10.0 | BSD-3 | paddlex stack |
 | **python-bidi** | 0.6.12 | **LGPL-3.0** ⚠ | paddlex dep (RTL reorder). D12 justification: imported unmodified as a Python module (dynamic-link equivalent), replaceable, no static linking; only exercised for ar/he text. |
 | **crc32c** | 2.9.post0 | **LGPL-2.1+** ⚠ | paddlex download checksums; same dynamic-use justification. |
+| **cssutils** / **encutils** | 2.15.0 / 1.0.0 | **LGPL-3.0+** ⚠ | pulled in via `premailer` (paddlex `ocr` extra, HTML/Word export helpers we don't call); same dynamic-use justification |
 | certifi | 2026.11.20 | MPL-2.0 ⚠ | CA bundle (file-level copyleft, unmodified; SaaS-safe) |
 | tqdm | 4.70.1 | MPL-2.0 AND MIT | dual-licensed → MIT chosen |
 | cryptography / pycryptodome | (transitive) | Apache/BSD / BSD+MIT | pdfminer + paddlex crypto deps |
@@ -764,7 +805,8 @@ No AGPL/GPL runtime dependencies (explicitly no PyMuPDF, pymupdf4llm, pandoc, Gh
   (default, `python:3.13-slim`) and **`gpu`** (same slim base + `paddlepaddle-gpu==3.2.2` from
   the cu126 index — the wheel bundles CUDA 12.6/cuDNN 9.5, so no full CUDA base image is needed;
   R13, build verified in Phase 8). Non-root user, `tini` as PID 1,
-  `exec uvicorn app.main:create_app --factory --workers 1 --timeout-graceful-shutdown 30`
+  `exec uvicorn app.main:create_app --factory --workers 1 --timeout-graceful-shutdown 30`;
+  the paddle image adds `libgl1 libglib2.0-0t64` (the non-headless cv2 links libGL/glib)
   (factory: importing `app.main` has no side effects), healthcheck on `/readyz`.
 - Models: **not baked by default**; `python -m app.cli download-models` into the `models`
   volume (`OCR_MODEL_DIR`) at first start / init container; build arg can bake them for
@@ -803,12 +845,12 @@ No AGPL/GPL runtime dependencies (explicitly no PyMuPDF, pymupdf4llm, pandoc, Gh
 | R-1 | paddlepaddle 3.3.x oneDNN regression (Phase 0) | OCR dead on latest | pin 3.2.2; startup smoke inference; watch PR #79916 before upgrades |
 | R-2 | RAM: ~4 GB peak/worker; dev box has 5.7 GiB | OOM/swap, slow pages | OCR_WORKERS=1 default; document ≥8 GB/worker; memory-cap tests; formula off by default |
 | R-3 | HF `main` model revisions drift | non-deterministic output over time | bake/snapshot models (R14); pin paddleocr/paddlex; golden paddle tests |
-| R-4 | LGPL deps (python-bidi, crc32c) via paddlex | D12 compliance | dynamic-use justification (§12); monitor; replaceable if needed |
+| R-4 | LGPL deps (python-bidi, crc32c, cssutils/encutils) + LGPL/EOL libs bundled in the OpenCV wheel (FFmpeg, Qt5, OpenSSL 1.1) | D12 compliance; EOL crypto lib in the image | dynamic-use justification (§12); headless swap ruled out (paddlex rejects it); revisit when paddlex relaxes its OpenCV pin; container scanning will flag OpenSSL 1.1 — document as not reachable |
 | R-5 | Classifier false pos/neg (garbled vs empty pages; vector-outlined text and wrong ToUnicode maps are undetectable) | wrong path, wasted credits | number-aware rules (§5.2); thresholds configurable + unit-tested; `TEXT_LAYER_GARBLED` hint; `pdf_mode` override; per-page method exposed |
 | R-6 | pdfplumber slow on large/complex pages | timeouts | pypdfium2 pre-pass; pdfplumber only for native pages; page limits; deadline checks |
 | R-7 | Native threads can't be killed | deadline overshoot on pathological page | bounded limits; cooperative deadline checks; documented |
 | R-8 | SQLite write contention | auth/usage latency | WAL + busy_timeout; throttled last_used_at; short transactions; 1 uvicorn worker |
-| R-9 | OCR quality: low DPI, RTL, formulas, merged tables | imperfect markdown | 200 DPI default; warnings; capabilities exposes limits; PP-OCRv3 fallback note for ar/hi |
+| R-9 | OCR quality: low DPI, RTL, formulas, merged tables; layout mislabels (footer → `image` on a degraded scan) | imperfect markdown | 200 DPI default; warnings; capabilities exposes limits; PP-OCRv3 fallback note for ar/hi; keep image text; cross-page header/footer detection on OCR pages; real-scan fixtures in Phase 5 (follow-up spike: degraded scan, borderless table and multi-page TIFF all fine, paddle-notes §11) |
 | R-10 | Worker crash-loop (bad model dir, OOM) | pool unhealthy | respawn backoff, /readyz red, SERVER_BUSY; clear logs |
 | R-11 | Single uvicorn worker = SPOF for rate-limit state | horizontal scaling breaks limiter | documented; RateLimiter interface → Redis when scaling out |
 | R-12 | Model download at first start (1.1 GB+; HF reachability) | slow/failed cold start | download-models CLI/init container; PADDLE_PDX_MODEL_SOURCE fallbacks; bake option |

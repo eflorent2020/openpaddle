@@ -25,8 +25,17 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     && /opt/venv/bin/pip install -r requirements.txt
 
 FROM python:3.13-slim AS cpu
+ARG WITH_PADDLE=true
+# paddlex hard-requires the NON-headless `opencv-contrib-python` (its runtime dependency
+# check looks up that exact distribution name, so the headless wheel is rejected —
+# paddle-notes §1). That cv2 links against system libGL/glib/X11, absent from slim images:
+# without them `import cv2` fails. Debian trixie names (glib carries the t64 suffix);
+# libgl1 pulls libglx0/libgldispatch0/libx11-6/libxcb1.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends tini \
+    && if [ "$WITH_PADDLE" = "true" ]; then \
+         apt-get install -y --no-install-recommends libgl1 libglib2.0-0t64; \
+       fi \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --uid 1000 appuser
 WORKDIR /app

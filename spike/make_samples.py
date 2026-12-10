@@ -1,18 +1,25 @@
-"""Phase 0 spike: render two fake 'scanned' A4 pages (200 DPI) with Pillow.
+"""Phase 0 spike: render fake 'scanned' A4 pages (200 DPI) with Pillow (+ NumPy for noise).
 
-Page 1: English business report WITH a table.
-Page 2: French business report (accents, headings, numbered list).
+- sample_en_table.png      EN report WITH a wired (ruled) table.
+- sample_fr.png            FR report (accents, headings, numbered list).
+- sample_en_borderless.png EN report with a borderless ("wireless") table: aligned columns,
+                           no rules, no shading (follow-up run, Phase 0/1 review).
+- sample_fr_scan.jpg       sample_fr degraded like a cheap office scan: grayscale, 0.8 deg
+                           skew, blur, deterministic Gaussian noise, JPEG q=55.
+- sample_multipage.tiff    2-page TIFF (FR clean + EN borderless), to verify that PaddleX
+                           reads multi-page TIFF natively (D6).
 
-Run with any Python that has Pillow (system python3 works):
-    python3 spike/make_samples.py
-Outputs: spike/samples/sample_en_table.png, spike/samples/sample_fr.png
+The first two files are unchanged from the original spike (same code, same bytes).
+Run with the spike venv (needs NumPy):
+    .venv/bin/python spike/make_samples.py
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
+import numpy as np
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "samples"
@@ -92,6 +99,18 @@ class Page:
                 x += col_w[c]
         self.y += n_rows * row_h + 28
 
+    def borderless_table(self, rows: list[list[str]], col_w: list[int]) -> None:
+        """Columns aligned by position only: no rules, no shading; header row bold."""
+        f = font(BODY - 2)
+        fb = font(BODY - 2, bold=True)
+        row_h = 50
+        for r, row in enumerate(rows):
+            x = MARGIN
+            for c, cell in enumerate(row):
+                self.d.text((x, self.y + r * row_h), cell, font=fb if r == 0 else f, fill="black")
+                x += col_w[c]
+        self.y += len(rows) * row_h + 28
+
     def save(self, name: str) -> Path:
         p = OUT / name
         self.img.save(p, dpi=(200, 200))
@@ -169,7 +188,59 @@ def make_fr() -> Path:
     return p.save("sample_fr.png")
 
 
+def make_en_borderless() -> Path:
+    p = Page()
+    p.text("Operations Dashboard", size=52, bold=True, gap_after=10)
+    p.text("Northwind Logistics - November 2026", size=32, gap_after=36)
+    p.text("1. Shipments by Warehouse", size=38, bold=True, gap_after=16)
+    p.text("Volumes in pallets; on-time rate in percent.", gap_after=20)
+    p.borderless_table(
+        [
+            ["Warehouse", "Inbound", "Outbound", "On-time"],
+            ["Rotterdam", "3,420", "3,118", "97.2%"],
+            ["Hamburg", "2,875", "2,904", "95.8%"],
+            ["Antwerp", "1,960", "2,011", "98.4%"],
+            ["Le Havre", "1,204", "1,187", "93.1%"],
+            ["Total", "9,459", "9,220", "96.5%"],
+        ],
+        [420, 300, 300, 300],
+    )
+    p.text("2. Notes", size=38, bold=True, gap_after=16)
+    p.text(
+        "Le Havre was affected by a two-day strike. Hamburg volumes include the "
+        "transfer of the Bremen overflow stock.",
+        gap_after=30,
+    )
+    p.y = H - MARGIN - 40
+    p.text("Northwind Logistics - Internal - Page 1", size=24, gap_after=0)
+    return p.save("sample_en_borderless.png")
+
+
+def make_fr_scan(clean: Path) -> Path:
+    """Degrade the clean FR page deterministically (seeded noise)."""
+    img = Image.open(clean).convert("L")
+    img = img.rotate(0.8, resample=Image.Resampling.BICUBIC, expand=False, fillcolor=255)
+    img = img.filter(ImageFilter.GaussianBlur(radius=1.1))
+    rng = np.random.default_rng(20261210)
+    arr = np.asarray(img, dtype=np.float32) + rng.normal(0.0, 18.0, (img.height, img.width))
+    arr = np.clip(arr * 0.92 + 12, 0, 255).astype(np.uint8)  # slight grey background
+    p = OUT / "sample_fr_scan.jpg"
+    Image.fromarray(arr).save(p, quality=55, dpi=(200, 200))
+    return p
+
+
+def make_multipage_tiff(first: Path, second: Path) -> Path:
+    pages = [Image.open(first).convert("RGB"), Image.open(second).convert("RGB")]
+    p = OUT / "sample_multipage.tiff"
+    pages[0].save(
+        p, save_all=True, append_images=pages[1:], compression="tiff_deflate", dpi=(200, 200)
+    )
+    return p
+
+
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
-    for path in (make_en(), make_fr()):
+    en, fr, borderless = make_en(), make_fr(), make_en_borderless()
+    paths = [en, fr, borderless, make_fr_scan(fr), make_multipage_tiff(fr, borderless)]
+    for path in paths:
         print(f"wrote {path} ({path.stat().st_size} bytes)")
