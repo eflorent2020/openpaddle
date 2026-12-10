@@ -802,7 +802,7 @@ No AGPL/GPL runtime dependencies (explicitly no PyMuPDF, pymupdf4llm, pandoc, Gh
 ## 13. Docker & deployment
 
 - Multi-stage `Dockerfile`: builder installs pinned wheels into a venv; targets **`cpu`**
-  (default, `python:3.13-slim`) and **`gpu`** (same slim base + `paddlepaddle-gpu==3.2.2` from
+  (default, `python:3.13-slim-trixie` — pinned to the Debian release via `ARG BASE_IMAGE`, since the apt names are trixie-specific) and **`gpu`** (same slim base + `paddlepaddle-gpu==3.2.2` from
   the cu126 index — the wheel bundles CUDA 12.6/cuDNN 9.5, so no full CUDA base image is needed;
   R13, build verified in Phase 8). Non-root user, `tini` as PID 1,
   `exec uvicorn app.main:create_app --factory --workers 1 --timeout-graceful-shutdown 30`;
@@ -818,7 +818,11 @@ No AGPL/GPL runtime dependencies (explicitly no PyMuPDF, pymupdf4llm, pandoc, Gh
   `restart: unless-stopped`; `gpu` profile overrides build target +
   `deploy.resources.reservations.devices` (nvidia). README: NVIDIA driver ≥550.54.14 (cu126) +
   NVIDIA Container Toolkit, `nvidia-smi` check, why GPU needs more than a standard image.
-- Size: venv ≈1.9 GB (Phase 0) → CPU image estimated ~2.2–2.5 GB; actual reported in Phase 8.
+- Size: CPU image (`WITH_PADDLE=true`) **measured 1.95 GB** (2026-12-11, `python:3.13-slim-trixie`,
+  models not baked). Phase 2 gate verified on it: `docker compose up --build` → migrations →
+  `/healthz` 200, `/readyz` ready, Docker healthcheck `healthy`, `tini` PID 1, runs as `appuser`,
+  and `from paddleocr import PPStructureV3` + `paddle.utils.run_check()` pass in the container.
+  Real inference in the container is first exercised in Phase 5 (needs the models volume).
 
 ## 14. Testing strategy (PROMPT §10)
 

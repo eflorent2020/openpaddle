@@ -4,7 +4,13 @@
 # (Phase 5 adds `python -m app.cli download-models`); WITH_PADDLE=false builds a slim
 # foundation image without the OCR stack (the gpu target refuses it).
 
-FROM python:3.13-slim AS builder
+# Base pinned to the Debian release: the apt package names below (libglib2.0-0t64) exist only
+# in trixie, and the floating `python:3.13-slim` tag will move to the next Debian release.
+# One ARG for both stages so they cannot drift apart. Change deliberately, then re-verify the
+# system libraries (paddle-notes §1).
+ARG BASE_IMAGE=python:3.13-slim-trixie
+
+FROM ${BASE_IMAGE} AS builder
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1
 WORKDIR /build
 ARG WITH_PADDLE=true
@@ -24,7 +30,7 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     && /opt/venv/bin/pip install -U pip \
     && /opt/venv/bin/pip install -r requirements.txt
 
-FROM python:3.13-slim AS cpu
+FROM ${BASE_IMAGE} AS cpu
 ARG WITH_PADDLE=true
 # System libraries the paddle stack needs that slim images lack (each verified: the import
 # fails without it, paddle-notes §1):
