@@ -1,7 +1,7 @@
 """PP-StructureV3 -> Document IR adapter (ARCHITECTURE §5.3, coded from docs/paddle-notes.md).
 
 The ONLY module importing paddleocr/paddlex/paddle (imports are function-local so the
-mapping logic is testable without paddle, against the committed spike JSON).
+mapping logic is testable without paddle, against recorded results in tests/fixtures/paddle/).
 Never returns paddle objects; NumPy values are converted to Python types here.
 """
 

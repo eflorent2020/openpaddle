@@ -5,6 +5,10 @@
 > note**, not from memory. Everything below was verified against the *installed* packages
 > (source inspection) or measured by running them, except where marked *docs*.
 > Artifacts: `spike/` (scripts, samples, outputs, `requirements-spike.txt`), `models/` (cache).
+> **`spike/` was removed from the tree before the alpha deployment**; every `spike/…` path
+> below refers to commit `69c034d` (restore with `git checkout 69c034d -- spike/`, e.g. to
+> re-run the spike before a paddle upgrade). The recorded samples and results the tests use
+> live in `tests/fixtures/paddle/` (`sample_{en_table,fr}.png`, `sample_{en_table,fr}_res.json`).
 
 ---
 

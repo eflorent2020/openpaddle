@@ -28,8 +28,8 @@ from tests.fixtures.pdf_builders import build_pdf_mixed
 pytestmark = pytest.mark.paddle
 
 ROOT = Path(__file__).resolve().parents[2]
-FR_PNG = ROOT / "spike/samples/sample_fr.png"
-EN_PNG = ROOT / "spike/samples/sample_en_table.png"
+FR_PNG = ROOT / "tests/fixtures/paddle/sample_fr.png"
+EN_PNG = ROOT / "tests/fixtures/paddle/sample_en_table.png"
 
 
 @contextmanager

@@ -52,7 +52,7 @@ include = ["app*"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-extend-exclude = ["migrations", "spike", ".venv"]
+extend-exclude = ["migrations", ".venv"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
@@ -71,7 +71,7 @@ python_version = "3.12"
 strict = true
 plugins = ["pydantic.mypy"]
 packages = ["app"]
-exclude = ["migrations", "spike"]
+exclude = ["migrations"]
 
 [[tool.mypy.overrides]]
 module = ["pdfplumber.*", "pypdfium2.*", "docx.*", "reportlab.*", "paddleocr.*", "paddlex.*", "paddle.*"]

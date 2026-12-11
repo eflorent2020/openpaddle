@@ -1,4 +1,5 @@
-"""Adapter mapping tests against the COMMITTED spike JSON (real PP-StructureV3 output).
+"""Adapter mapping tests against recorded real PP-StructureV3 output (tests/fixtures/paddle/,
+from the Phase 0 spike).
 
 No paddle import needed: the adapter consumes plain dicts (Phase 0 evidence).
 """
@@ -17,9 +18,10 @@ from app.engines.paddle.adapter import adapt_page, validate_options
 from app.engines.paddle.models import PaddleInitConfig
 
 ROOT = Path(__file__).resolve().parents[2]
-EN_JSON = ROOT / "spike/output/en/sample_en_table_res.json"
-FR_JSON = ROOT / "spike/output/fr/sample_fr_res.json"
-EN_PNG = ROOT / "spike/samples/sample_en_table.png"
+FIXTURES = ROOT / "tests/fixtures/paddle"
+EN_JSON = FIXTURES / "sample_en_table_res.json"
+FR_JSON = FIXTURES / "sample_fr_res.json"
+EN_PNG = FIXTURES / "sample_en_table.png"
 
 
 def load(path: Path) -> dict:

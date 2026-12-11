@@ -443,7 +443,7 @@ Labels in `parsing_res_list` are **not exactly** the layout model's 20 classes: 
 `markdown_ignore_labels` mentions `header_image`/`footer_image`, which are not layout classes.
 The mapping therefore covers the 20 layout classes **plus** the known renamed/derived labels;
 anything else is "unknown". The Phase 5 adapter test asserts that every label seen in the
-committed spike JSON is mapped explicitly.
+committed spike JSON (`tests/fixtures/paddle/`) is mapped explicitly.
 
 | `block_label` | IR | Warning? |
 |---|---|---|
