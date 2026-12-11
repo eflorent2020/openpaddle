@@ -48,7 +48,7 @@ multidict==7.2.1
 narwhals==2.31.0
 networkx==3.7
 numpy==2.3.5
-opencv-contrib-python==4.10.0.84
+opencv-contrib-python==5.1.0.95
 openpyxl==3.1.5
 opt-einsum==3.3.0
 packaging==26.4
