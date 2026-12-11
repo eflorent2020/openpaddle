@@ -164,6 +164,26 @@ cd /opt/ocr && docker compose down            # add -v to delete the data and mo
 - Caddy forwards the client address in `X-Forwarded-For`; the API does not use it (rate limits are
   per API key).
 
+## Checking a deployment end to end
+
+```bash
+OCR_E2E_URL=https://ocr.e-actes.app OCR_E2E_KEY=<key of the e2e account> \
+  .venv/bin/pytest -m e2e -s tests/e2e
+```
+
+Use the dedicated `e2e@e-actes.app` account, created with `create-user`, so its credits stay apart
+from real users.
+
+First run on poney (2026-12-11, CPU image `69c034d`, `OCR_CPUS=6`): 13/13 tests passed.
+
+| Input | Time |
+|---|---|
+| native DOCX/PDF | < 0.5 s |
+| OCR, warm pipeline | ~7–9 s per page (2-page TIFF 15 s; degraded photo 9 s) |
+| first OCR request, or first after a language switch (pipeline build, then a planned worker recycle) | ~16–19 s |
+
+Memory stayed at 2.4 GB of the 8 GB limit after the run.
+
 ## Using the CI-built images
 
 `.github/workflows/build.yaml` pushes the CPU image to GHCR after CI and an image smoke test pass:

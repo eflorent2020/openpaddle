@@ -505,5 +505,23 @@ three things:
 - a paddle container without models fails fast with the `download-models` hint and never
   downloads anything.
 
+**End-to-end against a deployment** (opt-in, real HTTP and real models). Each conversion costs
+credits on the key's account, so use a dedicated account:
+
+```bash
+OCR_E2E_URL=https://ocr.e-actes.app OCR_E2E_KEY=ocr_… .venv/bin/pytest -m e2e -s tests/e2e
+```
+
+It covers every input family through both transports and both response modes:
+- DOCX: LibreOffice and Word.
+- PDF with a text layer: one page compared exactly to its committed golden output, and a
+  two-column page.
+- Scanned: an image-only scanned PDF, a degraded photo, a 2-page TIFF and a borderless table.
+- A hybrid PDF (one text page, one scanned page).
+
+It also covers the main error paths and checks that usage was recorded. Per-request timings
+are printed at the end. Assets are in `tests/e2e/assets/`, and the PDFs there are regenerated
+by `tests/e2e/make_assets.py`.
+
 Release: `git tag v1.0.0 && git push origin v1.0.0`. Deploying a published image:
 [DEPLOY.md](DEPLOY.md#using-the-ci-built-images).

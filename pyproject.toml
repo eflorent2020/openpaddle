@@ -79,10 +79,11 @@ ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-m 'not paddle' --strict-markers"
+addopts = "-m 'not paddle and not e2e' --strict-markers"
 markers = [
     "paddle: opt-in tests running real PP-StructureV3 (pytest -m paddle; needs models)",
     "fake_ocr: run the app with a fake-worker OCR pool (default: OCR_ENGINE=none)",
+    "e2e: tests against a running deployment (pytest -m e2e; needs OCR_E2E_URL + OCR_E2E_KEY)",
 ]
 
 [tool.coverage.run]
