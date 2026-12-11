@@ -867,7 +867,8 @@ Runtime (pinned; versions verified on PyPI 2026-12-10):
 
 No AGPL/GPL runtime dependencies (explicitly no PyMuPDF, pymupdf4llm, pandoc, Ghostscript — D12).
 **Dev-only**: pytest 9.2.0 (MIT), httpx 0.29.0 (BSD-3), ruff 0.17.7 (MIT), mypy 2.4.1 (MIT),
-**reportlab 5.1.3 (BSD-3)** for PDF fixtures — chosen over fpdf2 because **fpdf2 is LGPL-3.0-only**
+numpy 2.3.5 (BSD-3, same pin as the paddle stack: the adapter's ndarray handling is tested
+without paddle), **reportlab 5.1.3 (BSD-3)** for PDF fixtures — chosen over fpdf2 because **fpdf2 is LGPL-3.0-only**
 (R3). `paddle` extra kept separate in pyproject; default test run needs no paddle (fake engine).
 
 ## 13. Docker & deployment
