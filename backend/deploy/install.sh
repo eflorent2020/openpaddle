@@ -155,6 +155,8 @@ curl -fsS "https://$DOMAIN/readyz" && echo
 cat <<EOF
 
 Deployed $IMAGE at https://$DOMAIN
-Create the first user (registration is off in production; the key is printed once):
+Next, from a workstation with the GitHub CLI: run the e2e suite against this deployment
+  gh workflow run e2e.yaml --repo $REPO && gh run watch --repo $REPO
+New users (registration is off in production; the key is printed once):
   cd $DIR && docker compose exec api python -m app.cli create-user --email <you@example.com>
 EOF

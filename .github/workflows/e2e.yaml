@@ -1,0 +1,79 @@
+name: E2E (production)
+
+# The end-to-end suite (backend/tests/e2e, pytest -m e2e) against the live deployment:
+# real HTTP, the deployed image, real OCR. Deploys run on the host (backend/deploy/install.sh),
+# not in CI, so this is triggered right after a deploy — install.sh's output and DEPLOY.md give
+# the command (`gh workflow run e2e.yaml`) — and daily as a synthetic health check.
+#
+# Credentials: repository secret OCR_E2E_KEY (key of the dedicated e2e@e-actes.app account, so its
+# credits stay apart from real users) and repository variable OCR_E2E_URL. Rotate with
+#   ssh root@<host> 'cd /opt/ocr && docker compose exec -T api python -m app.cli create-key \
+#     --email e2e@e-actes.app --name ci' ; then: gh secret set OCR_E2E_KEY
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: "Deployment URL (default: the OCR_E2E_URL repository variable)"
+        required: false
+        default: ""
+  schedule:
+    - cron: "30 6 * * *"  # daily 06:30 UTC
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e
+  cancel-in-progress: false  # never interrupt a run mid-conversion
+
+defaults:
+  run:
+    working-directory: backend
+
+jobs:
+  e2e:
+    name: pytest -m e2e
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    env:
+      OCR_E2E_URL: ${{ inputs.url || vars.OCR_E2E_URL }}
+      OCR_E2E_KEY: ${{ secrets.OCR_E2E_KEY }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Credentials present
+        run: |
+          [ -n "$OCR_E2E_URL" ] || { echo "::error::set the OCR_E2E_URL repository variable"; exit 1; }
+          [ -n "$OCR_E2E_KEY" ] || { echo "::error::set the OCR_E2E_KEY repository secret"; exit 1; }
+          echo "target: $OCR_E2E_URL"
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+
+      - name: Install
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -e ".[dev]"
+
+      - name: Deployment is ready
+        run: |
+          curl -fsS --retry 5 --retry-delay 10 --retry-all-errors "$OCR_E2E_URL/readyz"
+          echo
+          curl -fsS "$OCR_E2E_URL/v1/capabilities" | python -c \
+            'import json, sys; d = json.load(sys.stdin); print("ocr:", d["ocr"]["available"], [l["code"] for l in d["languages"]])'
+
+      - name: E2E suite
+        run: .venv/bin/pytest -m e2e -s -p no:cacheprovider --no-cov tests/e2e 2>&1 | tee e2e.log
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### E2E against \`${OCR_E2E_URL}\`"
+            echo '```'
+            grep -aE 'passed|failed|error|^  [A-Za-z].* s ' e2e.log || echo "(no result: see the job log)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

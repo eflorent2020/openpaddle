@@ -167,6 +167,20 @@ cd /opt/ocr && docker compose down            # add -v to delete the data and mo
 
 ## Checking a deployment end to end
 
+**From CI** (`.github/workflows/e2e.yaml`). It runs daily, and you should start it right after
+each deploy:
+
+```bash
+gh workflow run e2e.yaml --repo eflorent2020/openpaddle && gh run watch --repo eflorent2020/openpaddle
+```
+
+It uses the repository secret `OCR_E2E_KEY`, which holds the key of the `e2e@e-actes.app`
+account, and the repository variable `OCR_E2E_URL`. To point it at another deployment, pass
+`-f url=https://…`. To rotate the key: `create-key --email e2e@e-actes.app --name ci` on the host,
+then `gh secret set OCR_E2E_KEY`; finally revoke the old key with `revoke-key`.
+
+**Locally:**
+
 ```bash
 OCR_E2E_URL=https://ocr.e-actes.app OCR_E2E_KEY=<key of the e2e account> \
   .venv/bin/pytest -m e2e -s tests/e2e

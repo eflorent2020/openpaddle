@@ -505,6 +505,7 @@ backend workflows run only when `backend/` or the workflows change:
 | `ci.yaml` | pull requests to `main`, called by `build.yaml` | ruff + format + mypy (`make lint`), the full test suite with coverage (`make test`, fake OCR engine, migrations, OpenAPI drift, SIGTERM), actionlint. On PRs it also builds the CPU image and runs `scripts/ci_smoke.sh` |
 | `build.yaml` | push to `main`, tags `vX.Y.Z`, manual | CI, then builds the CPU image, **smoke tests it before pushing**, then pushes to `ghcr.io/<owner>/<repo>`: `:main`, `:sha-<12>`, and for tags `:X.Y.Z`, `:X.Y`, `:latest`. Manual `gpu: true` also builds and pushes the GPU image (build only; hosted runners have no GPU) |
 | `paddle.yaml` | weekly, manual | the real PP-StructureV3 tests (`pytest -m paddle`) on CPU, with cached fr+en models; per-page timings in the job summary |
+| `e2e.yaml` | after each deploy (manual: `gh workflow run e2e.yaml`), daily | the e2e suite (`pytest -m e2e`) against the live deployment, with the `OCR_E2E_KEY` secret and the `OCR_E2E_URL` variable |
 | `cleanup-ghcr.yaml` | weekly, manual | deletes untagged image versions; keeps the last 20 tagged ones |
 | `dependabot.yml` | weekly | actions, pip and the Docker base. The paddle stack and the Debian base are excluded on purpose: both are upgraded by hand |
 

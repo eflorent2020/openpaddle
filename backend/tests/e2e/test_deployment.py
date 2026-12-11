@@ -27,8 +27,8 @@ pytestmark = pytest.mark.e2e
 ROOT = Path(__file__).resolve().parents[2]
 ASSETS = Path(__file__).resolve().parent / "assets"
 REAL = ROOT / "tests" / "fixtures" / "real"
-URL = os.environ.get("OCR_E2E_URL", "").rstrip("/")
-KEY = os.environ.get("OCR_E2E_KEY", "")
+URL = os.environ.get("OCR_E2E_URL", "").strip().rstrip("/")
+KEY = os.environ.get("OCR_E2E_KEY", "").strip()
 TIMINGS: list[tuple[str, float, str]] = []
 
 if not URL or not KEY:
