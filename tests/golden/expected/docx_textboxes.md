@@ -1,0 +1,3 @@
+Paragraphe principal.
+
+Texte encadré.

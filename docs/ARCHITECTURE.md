@@ -310,11 +310,15 @@ to single spaces (except code/pre); exactly one blank line between blocks; trail
 - Body walk: `w:p`, `w:tbl` (recursive nested tables), `w:sdt` content controls (unwrap).
 - **Headings**: `w:outlineLvl` (paragraph or style-inherited) and style IDs (`HeadingN`,
   `Title`) — never localized display names. Mapping: `Title`→1, `Heading1`→1 … `Heading6`→6,
-  outlineLvl n→n+1 (clamped 1–6).
+  outlineLvl n→n+1 (clamped 1–6); **outlineLvl 9 = body text** (overrides a heading style).
+  Numbered headings (numbering on the paragraph or its Heading style) stay headings, with the
+  visible number rendered from `lvlText` as text (`# 2.1 Contexte`), never list items.
 - **Lists**: `w:numPr` → `numbering.xml`: num→abstractNum, `ilvl`, `numFmt` (bullet vs
   decimal/lowerLetter/upperLetter/lowerRoman/upperRoman → ordered), `lvlText`, `start`,
-  restart semantics (`w:num` overrides, `lvlOverride/startOverride`). Counters tracked per
-  (numId, ilvl) in document order; interruptions restart per OOXML rules.
+  restart semantics (`w:num` overrides, `lvlOverride/startOverride`). Counters belong to the
+  abstract list (instances continue each other) unless an instance has a `startOverride`;
+  `numStyleLink` lists take their levels from the linked numbering style; `numFmt="none"` is
+  not rendered as a list.
 - **Runs**: bold/italic/underline/strike resolved through direct formatting → character style →
   paragraph style → docDefaults (toggle properties XOR semantics for bold/italic); adjacent
   runs with identical formatting merged. `w:vanish` hidden text skipped.
