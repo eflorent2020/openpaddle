@@ -16,6 +16,10 @@ updates:
       - dependency-name: "paddlepaddle"
       - dependency-name: "paddleocr"
       - dependency-name: "paddlex"
+      # numpy is pinned in the dev extra to what the paddle stack accepts: paddlex 3.8.0
+      # requires numpy<2.4, so a newer pin makes `.[dev,paddle]` unresolvable.
+      - dependency-name: "numpy"
+        versions: [">=2.4"]
 
   - package-ecosystem: "docker"
     directory: "/backend"
