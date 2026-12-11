@@ -1,23 +1,6 @@
-# Python
-__pycache__/
-*.py[cod]
-.venv/
-*.egg-info/
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
-.coverage
-htmlcov/
-
-# Local env & data (root-anchored: app/db/models/ is source code)
-.env
-/data/
-/models/
-
-# Spike: keep the result JSON/Markdown/logs (evidence cited by docs/paddle-notes.md and used
-# by the Phase 5 adapter test); drop regenerable image crops and downloaded wheels.
-spike/output/**/imgs/
-spike/wheels/
-
-# OS
+# Repository-wide ignores. Each project keeps its own .gitignore (backend/.gitignore, and
+# frontend/.gitignore once the frontend exists).
 .DS_Store
+.idea/
+.vscode/
+*.swp

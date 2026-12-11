@@ -11,6 +11,10 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    working-directory: backend
+
 concurrency:
   group: paddle-${{ github.ref }}
   cancel-in-progress: true
@@ -31,7 +35,7 @@ jobs:
         with:
           python-version: "3.13"
           cache: pip
-          cache-dependency-path: pyproject.toml
+          cache-dependency-path: backend/pyproject.toml
 
       # Same system libraries as the image (paddle-notes §1): OpenMP, and libGL/glib for the
       # non-headless OpenCV wheel paddlex requires.
@@ -48,8 +52,8 @@ jobs:
       - name: Model cache
         uses: actions/cache@v6
         with:
-          path: models/official_models
-          key: paddle-models-${{ hashFiles('pyproject.toml') }}-fr-en
+          path: backend/models/official_models
+          key: paddle-models-${{ hashFiles('backend/pyproject.toml') }}-fr-en
 
       - name: Download models (no-op on a cache hit)
         run: .venv/bin/python -m app.cli download-models

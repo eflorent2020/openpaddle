@@ -1,11 +1,16 @@
 name: CI
 
-# Lint, types, tests (fake OCR engine: no paddle, no models) and, on pull requests, a build of
-# the CPU image with a smoke test. build.yaml calls this workflow before publishing images, so a
-# push to main is never tested twice.
+# Backend (backend/): lint, types, tests (fake OCR engine: no paddle, no models) and, on pull
+# requests, a build of the CPU image with a smoke test. build.yaml calls this workflow before
+# publishing images, so a push to main is never tested twice. Frontend-only changes skip it.
 on:
   pull_request:
     branches: [main]
+    paths:
+      - "backend/**"
+      - ".github/workflows/ci.yaml"
+      - ".github/workflows/build.yaml"
+      - ".github/actionlint.yaml"
   workflow_call:
   workflow_dispatch:
 
@@ -21,6 +26,10 @@ env:
   PYTHON_VERSION: "3.13"  # same as the image (python:3.13-slim-trixie)
   FORCE_COLOR: "1"
 
+defaults:
+  run:
+    working-directory: backend
+
 jobs:
   lint:
     name: Lint and types
@@ -32,7 +41,7 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-          cache-dependency-path: pyproject.toml
+          cache-dependency-path: backend/pyproject.toml
 
       - name: Install
         run: |
@@ -49,6 +58,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: actionlint (+ shellcheck of run blocks)
+        working-directory: .
         run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7 -color
 
   tests:
@@ -61,7 +71,7 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-          cache-dependency-path: pyproject.toml
+          cache-dependency-path: backend/pyproject.toml
 
       - name: Install
         run: |
@@ -96,7 +106,7 @@ jobs:
       - name: Build the CPU image (not pushed)
         uses: docker/build-push-action@v7
         with:
-          context: .
+          context: backend
           target: cpu
           load: true
           provenance: false

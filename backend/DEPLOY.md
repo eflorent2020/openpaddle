@@ -52,11 +52,12 @@ Host facts this relies on (checked 2026-12-11): Debian 13 trixie (same base as o
 ## Install or update with `deploy/install.sh` (recommended)
 
 One idempotent script, run as root on the host. It fetches the compose files and the Caddy site
-from GitHub, so the host needs no source checkout:
+from GitHub (`backend/` in the monorepo), so the host needs no source checkout:
 
 ```bash
-ssh root@poney.pianoml.org 'bash -s' < deploy/install.sh                       # follow :main
-ssh root@poney.pianoml.org 'OCR_IMAGE_TAG=1.0.0 bash -s' < deploy/install.sh   # pin a release
+# from the repository root
+ssh root@poney.pianoml.org 'bash -s' < backend/deploy/install.sh                       # follow :main
+ssh root@poney.pianoml.org 'OCR_IMAGE_TAG=1.0.0 bash -s' < backend/deploy/install.sh   # pin a release
 ```
 
 The script does the following, in order:
@@ -186,7 +187,7 @@ Memory stayed at 2.4 GB of the 8 GB limit after the run.
 
 ## Using the CI-built images
 
-`.github/workflows/build.yaml` pushes the CPU image to GHCR after CI and an image smoke test pass:
+`.github/workflows/build.yaml` (repository root) pushes the CPU image to GHCR after CI and an image smoke test pass:
 `ghcr.io/eflorent2020/openpaddle:main` (every push to `main`), `:sha-<12>` (every build), and
 `:X.Y.Z` / `:X.Y` / `:latest` for `vX.Y.Z` tags. To run from the registry instead of building on
 the host:

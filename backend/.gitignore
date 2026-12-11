@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local env & data (anchored to backend/: app/db/models/ is source code)
+.env
+/data/
+/models/
+
+# OS
+.DS_Store

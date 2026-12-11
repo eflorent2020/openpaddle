@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Install or update the OCR API on the shared Docker host, behind its existing Caddy (DEPLOY.md).
 # Run as root ON THE HOST, e.g. from a workstation:
-#   ssh root@poney.pianoml.org 'bash -s' < deploy/install.sh
-#   ssh root@poney.pianoml.org 'OCR_IMAGE_TAG=1.0.0 bash -s' < deploy/install.sh   # pin a release
+#   ssh root@poney.pianoml.org 'bash -s' < backend/deploy/install.sh
+#   ssh root@poney.pianoml.org 'OCR_IMAGE_TAG=1.0.0 bash -s' < backend/deploy/install.sh   # pin a release
 #
 # Idempotent. Steps (each one checks before it changes anything):
 #   1. prerequisites: the proxy imports sites/*.caddy, its network and container exist, DNS points here
-#   2. /opt/ocr: compose files + Caddy site fetched from GitHub at OCR_REF; .env created once
+#   2. /opt/ocr: compose files + Caddy site fetched from GitHub (OCR_REF, under backend/); .env created once
 #      (pepper generated, chmod 600) — on updates only OCR_IMAGE is rewritten
 #   3. docker compose pull + up (never builds on the host)
 #   4. OCR models downloaded into the ocr_models volume when the manifest is missing/stale
@@ -26,7 +26,8 @@ EDGE_NETWORK=${EDGE_NETWORK:-pianoml-edge}
 OCR_LANGUAGES_DEFAULT=${OCR_LANGUAGES_DEFAULT:-fr,en,de,es,it,pt,nl}  # Latin model set + en
 
 IMAGE="ghcr.io/${REPO,,}:${IMAGE_TAG}"
-RAW="https://raw.githubusercontent.com/${REPO}/${REF}"
+SUBDIR=${OCR_SUBDIR:-backend}                    # the backend project inside the monorepo
+RAW="https://raw.githubusercontent.com/${REPO}/${REF}/${SUBDIR}"
 
 log() { printf '\n== %s\n' "$*"; }
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
