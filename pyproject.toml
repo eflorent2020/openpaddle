@@ -43,7 +43,7 @@ dev = [
     "reportlab==5.1.3",  # BSD; fpdf2 is LGPL-3.0-only (ARCHITECTURE R3)
     # BSD; same pin as the paddle stack. The adapter's NumPy handling (live results carry
     # ndarrays) is tested in the default run, which has no paddle install.
-    "numpy==2.3.5",
+    "numpy==2.5.5",
 ]
 
 [tool.setuptools.packages.find]
