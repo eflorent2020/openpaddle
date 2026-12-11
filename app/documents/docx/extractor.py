@@ -11,10 +11,13 @@ from __future__ import annotations
 
 import io
 import math
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 from docx import Document as open_docx
 from docx.document import Document as DocxDocument
+from docx.opc.part import Part
 from lxml import etree
 
 from app.documents import ir
@@ -40,6 +43,10 @@ def w(tag: str) -> str:
 
 
 def _tag(el: etree._Element) -> str:
+    """Local name of an element; "" for XML comments and processing instructions (their
+    `.tag` is not a string), so every walker skips them instead of crashing."""
+    if not isinstance(el.tag, str):
+        return ""
     return etree.QName(el).localname
 
 
@@ -63,12 +70,29 @@ class _Context:
         self.assets: list[ir.Asset] = []
         self.word_count = 0
         self._warned: set[str] = set()
+        self.part: Part = doc.part  # the part whose relationships r:id values refer to
+
+    def _find_part(self, partname: str) -> Part | None:
+        for candidate in self.doc.part.package.iter_parts():
+            if str(candidate.partname) == partname:
+                part: Part = candidate  # python-docx is untyped (mypy override)
+                return part
+        return None
 
     def _part_element(self, partname: str) -> etree._Element | None:
-        for part in self.doc.part.package.iter_parts():
-            if str(part.partname) == partname:
-                return parse_xml(part.blob)
-        return None
+        part = self._find_part(partname)
+        return parse_xml(part.blob) if part is not None else None
+
+    @contextmanager
+    def in_part(self, part: Part) -> Iterator[None]:
+        """Relationship ids (images, hyperlinks) are relative to the part being walked: a
+        header's r:embed points into the header part's rels, not the document's."""
+        saved = self.part
+        self.part = part
+        try:
+            yield
+        finally:
+            self.part = saved
 
     def warn(self, code: str, message: str, once: bool = True) -> None:
         if once and code in self._warned:
@@ -142,6 +166,14 @@ def _walk_blocks(container: etree._Element, ctx: _Context) -> list[ir.Block]:
                 out.extend(_walk_blocks(branch, ctx))
         # sectPr and unknown elements: skip
     return out
+
+
+def _int(value: str | None, default: int) -> int:
+    """Lenient integer attribute: a malformed value falls back instead of crashing."""
+    try:
+        return int(value) if value is not None else default
+    except ValueError:
+        return default
 
 
 def _alternate_branch(alt: etree._Element) -> etree._Element | None:
@@ -222,8 +254,11 @@ def _paragraph_blocks(
 ) -> list[ir.Block]:
     out: list[ir.Block] = []
     inlines: list[ir.Inline] = []
-    field_depth = 0
-    collecting_result = False
+    # One entry per open complex field (fldChar begin..end): False while reading its
+    # instruction, True once past `separate` (its displayed result). Text is shown only when
+    # every open field is in its result: a nested field inside an outer result shows its own
+    # result, and the outer result continues after the inner field ends.
+    fields: list[bool] = []
 
     def flush() -> None:
         nonlocal inlines
@@ -245,7 +280,6 @@ def _paragraph_blocks(
             run_child(child, fmt)
 
     def run_child(child: etree._Element, fmt: RunFormat) -> None:
-        nonlocal field_depth, collecting_result
         tag = _tag(child)
         if tag == "AlternateContent":
             branch = _alternate_branch(child)
@@ -256,18 +290,16 @@ def _paragraph_blocks(
         if tag == "fldChar":
             kind = child.get(w("fldCharType"))
             if kind == "begin":
-                field_depth += 1
-                collecting_result = False
-            elif kind == "separate":
-                collecting_result = True
-            elif kind == "end":
-                field_depth = max(0, field_depth - 1)
-                collecting_result = False
+                fields.append(False)
+            elif kind == "separate" and fields:
+                fields[-1] = True
+            elif kind == "end" and fields:
+                fields.pop()
             return
         if tag == "instrText":
             return
-        if field_depth > 0 and not collecting_result:
-            return  # field code, not display text
+        if not all(fields):
+            return  # field instruction, not display text
         if fmt.hidden:
             return
         if tag == "t":
@@ -307,7 +339,6 @@ def _paragraph_blocks(
         # sym, ruby, etc.: skipped
 
     def walk(container: etree._Element) -> None:
-        nonlocal field_depth, collecting_result
         for child in container:
             tag = _tag(child)
             if tag == "r":
@@ -323,11 +354,13 @@ def _paragraph_blocks(
                 children = _merge_runs(inlines)
                 inlines.clear()
                 inlines.extend(saved)
-                href = _hyperlink_target(rid, ctx)
+                href = _hyperlink_target(rid, child.get(w("anchor")), ctx)
                 if href is not None and children:
                     inlines.append(ir.Link(href=href, children=children))
                 else:
-                    inlines.extend(children)
+                    # Internal (bookmark) links become plain text: drop the underline the
+                    # Hyperlink character style gives them, as the renderer does for links.
+                    inlines.extend(_without_underline(children))
             elif tag in ("ins", "moveTo"):
                 ctx.warn(
                     ir.TRACKED_CHANGES_ACCEPTED,
@@ -395,15 +428,35 @@ def _strip_bold(inlines: list[ir.Inline]) -> list[ir.Inline]:
     return out
 
 
-def _hyperlink_target(rid: str | None, ctx: _Context) -> str | None:
+def _hyperlink_target(rid: str | None, anchor: str | None, ctx: _Context) -> str | None:
+    """External target, with Word's separate `w:anchor` appended as the URL fragment
+    (`r:id` -> http://foo.com/ + `w:anchor="intro"` -> http://foo.com/#intro). Internal
+    (bookmark-only) links -> None: rendered as plain text."""
     if rid is None:
         return None
-    rel = ctx.doc.part.rels.get(rid)
-    if rel is None:
+    rel = ctx.part.rels.get(rid)
+    if rel is None or not rel.is_external:
         return None
-    if rel.is_external:
-        return str(rel.target_ref)
-    return None  # internal anchors render as plain text
+    target = str(rel.target_ref)
+    if anchor and "#" not in target:
+        target = f"{target}#{anchor}"
+    return target
+
+
+def _without_underline(inlines: list[ir.Inline]) -> list[ir.Inline]:
+    return [
+        ir.Text(
+            text=node.text,
+            bold=node.bold,
+            italic=node.italic,
+            underline=False,
+            strike=node.strike,
+            code=node.code,
+        )
+        if isinstance(node, ir.Text)
+        else node
+        for node in inlines
+    ]
 
 
 def _merge_runs(inlines: list[ir.Inline]) -> list[ir.Inline]:
@@ -460,7 +513,7 @@ def _drawing_blocks(el: etree._Element, ctx: _Context) -> list[ir.Block]:
             if blip.get(f"{{{R_NS}}}link") is not None:
                 ctx.warn(ir.IMAGE_FORMAT_FALLBACK, "External linked images are not fetched.")
             continue
-        part = ctx.doc.part.related_parts.get(rid)
+        part = ctx.part.related_parts.get(rid)
         if part is None:
             continue
         asset = ctx.add_asset(part.blob)
@@ -522,6 +575,17 @@ def _table(tbl: etree._Element, ctx: _Context) -> ir.Table:
         is_header = header_prop or (first_row_header and row_index == 0)
         cells: list[ir.Cell] = []
         col = 0
+        # w:gridBefore / w:gridAfter: grid columns the row skips before/after its cells.
+        # Kept as empty spanning cells so the real cells stay in their columns.
+        tr_pr = tr.find(w("trPr"))
+        grid_before = grid_after = 0
+        if tr_pr is not None:
+            before_el, after_el = tr_pr.find(w("gridBefore")), tr_pr.find(w("gridAfter"))
+            grid_before = _int(before_el.get(w("val")), 0) if before_el is not None else 0
+            grid_after = _int(after_el.get(w("val")), 0) if after_el is not None else 0
+        if grid_before > 0:
+            cells.append(ir.Cell(blocks=[], colspan=grid_before, is_header=is_header))
+            col += grid_before
         for tc in _wrapped_children(tr, "tc"):
             tc_pr = tc.find(w("tcPr"))
             grid_span = 1
@@ -529,7 +593,7 @@ def _table(tbl: etree._Element, ctx: _Context) -> ir.Table:
             if tc_pr is not None:
                 span_el = tc_pr.find(w("gridSpan"))
                 if span_el is not None:
-                    grid_span = int(span_el.get(w("val")) or "1")
+                    grid_span = max(1, _int(span_el.get(w("val")), 1))
                 merge_el = tc_pr.find(w("vMerge"))
                 if merge_el is not None:
                     v_merge = merge_el.get(w("val")) or "continue"
@@ -547,6 +611,8 @@ def _table(tbl: etree._Element, ctx: _Context) -> ir.Table:
             else:
                 anchors.pop(col, None)
             col += grid_span
+        if grid_after > 0:
+            cells.append(ir.Cell(blocks=[], colspan=grid_after, is_header=is_header))
         rows.append(cells)
     return ir.Table(meta=ctx.meta(), rows=rows)
 
@@ -565,16 +631,18 @@ def _header_footer_blocks(doc: DocxDocument, ctx: _Context) -> list[ir.Block]:
         element = getattr(container, "_element", None)
         if element is None:
             continue
-        blocks = _walk_blocks(element, ctx)
+        with ctx.in_part(container.part):
+            blocks = _walk_blocks(element, ctx)
         if blocks:
             out.append(cls(meta=ctx.meta(), blocks=blocks))
     return out
 
 
 def _note_blocks(ctx: _Context, partname: str, tag: str) -> list[tuple[str, list[ir.Block]]]:
-    element = ctx._part_element(partname)
-    if element is None:
+    part = ctx._find_part(partname)
+    if part is None:
         return []
+    element = parse_xml(part.blob)
     notes: list[tuple[str, list[ir.Block]]] = []
     for note in element.findall(w(tag)):
         note_type = note.get(w("type"))
@@ -583,7 +651,8 @@ def _note_blocks(ctx: _Context, partname: str, tag: str) -> list[tuple[str, list
         note_id = note.get(w("id"))
         if note_id is None:
             continue
-        blocks = _walk_blocks(note, ctx)
+        with ctx.in_part(part):
+            blocks = _walk_blocks(note, ctx)
         if blocks:
             notes.append((note_id, blocks))
     return notes

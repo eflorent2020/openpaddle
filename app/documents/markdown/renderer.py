@@ -38,6 +38,10 @@ class RenderOptions:
 class RenderResult:
     markdown: str
     warnings: list[ir.ConversionWarning] = field(default_factory=list)
+    # Assets the Markdown references (`asset:<id>`, images="reference"), in first-use order.
+    # The response's assets[] carries only these: an image that is not rendered (e.g. a
+    # header logo with include_headers_footers=false) is not shipped.
+    asset_ids: list[str] = field(default_factory=list)
 
 
 def render(doc: ir.Document, options: RenderOptions | None = None) -> RenderResult:
@@ -80,17 +84,37 @@ def render(doc: ir.Document, options: RenderOptions | None = None) -> RenderResu
         ctx.warn(ir.HEADER_FOOTER_REMOVED, "Headers/footers removed from the body.")
 
     markdown = _finalize("\n\n".join(part for part in body if part))
-    return RenderResult(markdown=markdown, warnings=ctx.warnings)
+    return RenderResult(markdown=markdown, warnings=ctx.warnings, asset_ids=ctx.asset_ids)
+
+
+_FENCE = re.compile(r"^ *(`{3,}|~{3,})")
 
 
 def _finalize(text: str) -> str:
+    """NFC; at most one blank line in a row; trailing spaces stripped except hard breaks.
+    Lines inside fenced code blocks are left exactly as they are (blank lines, spaces)."""
     text = unicodedata.normalize("NFC", text)
-    text = re.sub(r"\n{3,}", "\n\n", text)
-    # strip trailing spaces except GFM hard breaks (exactly two trailing spaces)
-    lines = []
+    lines: list[str] = []
+    fence: str | None = None  # the opening fence while inside a code block
     for line in text.split("\n"):
+        match = _FENCE.match(line)
+        if fence is not None:
+            lines.append(line)
+            closing = (
+                match is not None
+                and match.group(1)[0] == fence[0]
+                and len(match.group(1)) >= len(fence)
+                and not line.strip().strip(fence[0])  # a closing fence has nothing after it
+            )
+            if closing:
+                fence = None
+            continue
+        if match:
+            fence = match.group(1)
         stripped = line.rstrip(" \t")
-        if line.endswith("  ") and stripped:
+        if not stripped and lines and not lines[-1].strip():
+            continue  # collapse blank-line runs outside code
+        if line.endswith("  ") and stripped and fence is None:
             lines.append(stripped + "  ")
         else:
             lines.append(stripped)
@@ -106,6 +130,15 @@ def _dedupe(rendered: Iterable[str]) -> list[str]:
             seen.add(text)
             out.append(text)
     return out
+
+
+def _first_char(node: ir.Inline) -> str:
+    """First character the inline renders, as far as word boundaries are concerned."""
+    if isinstance(node, ir.Text):
+        return node.text[:1] if not node.code else "`"
+    if isinstance(node, ir.Link):
+        return "["
+    return " "  # line break / footnote ref: a boundary
 
 
 def _without_underline(inlines: list[ir.Inline]) -> list[ir.Inline]:
@@ -129,6 +162,7 @@ class _Context:
         self.warnings: list[ir.ConversionWarning] = []
         self._warned: set[str] = set()
         self.assets = {asset.id: asset for asset in doc.assets}
+        self.asset_ids: list[str] = []
 
     def warn(self, code: str, message: str) -> None:
         if code not in self._warned:
@@ -182,16 +216,30 @@ class _Context:
         ``line_breaks_start_lines=False`` in table cells, where hard breaks become ``<br>``."""
         out: list[str] = []
         start = at_line_start
-        for node in inlines:
-            rendered = self.inline(node, at_line_start=start)
+        prev_char = ""
+        for index, node in enumerate(inlines):
+            next_char = _first_char(inlines[index + 1]) if index + 1 < len(inlines) else ""
+            rendered = self.inline(
+                node, at_line_start=start, prev_char=prev_char, next_char=next_char
+            )
             out.append(rendered)
             if rendered:
                 start = line_breaks_start_lines and rendered.endswith("\n")
+                prev_char = rendered[-1]
         return "".join(out)
 
-    def inline(self, node: ir.Inline, *, at_line_start: bool = False) -> str:
+    def inline(
+        self,
+        node: ir.Inline,
+        *,
+        at_line_start: bool = False,
+        prev_char: str = "",
+        next_char: str = "",
+    ) -> str:
         if isinstance(node, ir.Text):
-            return self.text_run(node, at_line_start=at_line_start)
+            return self.text_run(
+                node, at_line_start=at_line_start, prev_char=prev_char, next_char=next_char
+            )
         if isinstance(node, ir.Link):
             href = safe_href(node.href)
             children = _without_underline(node.children)
@@ -208,7 +256,14 @@ class _Context:
             return f"[^{node.id}]"
         return ""
 
-    def text_run(self, run: ir.Text, *, at_line_start: bool = False) -> str:
+    def text_run(
+        self,
+        run: ir.Text,
+        *,
+        at_line_start: bool = False,
+        prev_char: str = "",
+        next_char: str = "",
+    ) -> str:
         if run.code:
             core = self.code_span(run.text)
         else:
@@ -222,7 +277,11 @@ class _Context:
         if run.strike:
             core = f"~~{core}~~"
         if run.italic:
-            core = f"_{core}_"
+            # `_` cannot open/close emphasis inside a word (un_believ_able stays literal);
+            # `*` can, so use it when the run touches a letter or digit on either side.
+            intraword = (not lead and prev_char.isalnum()) or (not trail and next_char.isalnum())
+            mark = "*" if intraword else "_"
+            core = f"{mark}{core}{mark}"
         if run.bold:
             core = f"**{core}**"
         if run.underline and self.opts.html_allowed:
@@ -403,6 +462,8 @@ class _Context:
             if asset is not None:
                 data = base64.b64encode(asset.data).decode("ascii")
                 return f"data:image/{asset.format};base64,{data}"
+        if block.asset_id not in self.asset_ids:
+            self.asset_ids.append(block.asset_id)
         return f"asset:{block.asset_id}"
 
     def image(self, block: ir.Image) -> str:

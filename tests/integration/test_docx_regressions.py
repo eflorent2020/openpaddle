@@ -281,3 +281,89 @@ def test_python_docx_numbered_heading_template() -> None:
     markdown = markdown_of(buf.getvalue())[0]
     assert markdown == "# 1. Introduction\n\nTexte.\n\n# 2. Contexte\n\nTexte.\n"
     assert "1. #" not in markdown
+
+
+# ---- low-priority review items
+
+
+def _fld(kind: str) -> str:
+    return f'<w:r><w:fldChar w:fldCharType="{kind}"/></w:r>'
+
+
+def _instr(text: str) -> str:
+    return f'<w:r><w:instrText xml:space="preserve">{text}</w:instrText></w:r>'
+
+
+def test_nested_fields_keep_the_outer_result() -> None:
+    # outer field result "Voir page " + nested PAGEREF result "3" + outer result continues
+    xml = p(
+        _fld("begin")
+        + _instr(" REF _Ref1 \\h ")
+        + _fld("separate")
+        + r("Voir page ")
+        + _fld("begin")
+        + _instr(" PAGEREF _Ref1 ")
+        + _fld("separate")
+        + r("3")
+        + _fld("end")
+        + r(" du rapport")
+        + _fld("end")
+        + r(".")
+    )
+    assert markdown_of(body(xml))[0] == "Voir page 3 du rapport.\n"
+
+
+def test_field_inside_an_instruction_is_hidden() -> None:
+    # a field nested in the outer field's *instruction* is not display text
+    xml = p(
+        _fld("begin")
+        + _instr(" IF ")
+        + _fld("begin")
+        + _instr(" DATE ")
+        + _fld("separate")
+        + r("CACHÉ")
+        + _fld("end")
+        + _instr(' = 1 "a" "b" ')
+        + _fld("separate")
+        + r("résultat")
+        + _fld("end")
+    )
+    assert markdown_of(body(xml))[0] == "résultat\n"
+
+
+def test_malformed_grid_span_does_not_crash() -> None:
+    rows = (
+        '<w:tr><w:tc><w:tcPr><w:gridSpan w:val="deux"/></w:tcPr><w:p>' + r("a") + "</w:p></w:tc>"
+        "<w:tc><w:p>" + r("b") + "</w:p></w:tc></w:tr>"
+    )
+    markdown = markdown_of(body(_table('w:firstRow="1"', rows)))[0]
+    assert markdown == "| a | b |\n| --- | --- |\n"
+
+
+def test_localized_title_style_recognized_by_its_builtin_name() -> None:
+    def add_titre(root: etree._Element) -> None:
+        root.append(
+            etree.fromstring(
+                f'<w:style {W} w:type="paragraph" w:styleId="Titre"><w:name w:val="Title"/></w:style>'
+            )
+        )
+
+    data = rewrite_part(
+        body(p('<w:pPr><w:pStyle w:val="Titre"/></w:pPr>' + r("Rapport annuel"))),
+        "word/styles.xml",
+        add_titre,
+    )
+    assert markdown_of(data)[0] == "# Rapport annuel\n"
+
+
+def test_header_images_are_not_shipped_when_headers_are_excluded() -> None:
+    from tests.fixtures.docx_builders import png_bytes
+
+    d = Document()
+    d.sections[0].header.paragraphs[0].add_run().add_picture(io.BytesIO(png_bytes((255, 0, 0))))
+    d.add_paragraph().add_run().add_picture(io.BytesIO(png_bytes((0, 0, 255))))
+    doc = extract_docx(save(d))
+    assert [a.id for a in doc.assets] == ["img_001", "img_002"]  # body first, then header
+    result = render(doc)
+    assert result.asset_ids == ["img_001"]
+    assert "asset:img_002" not in result.markdown

@@ -5,10 +5,19 @@ fixtures (`tests/fixtures/docx_builders.py`) miss constructs real writers emit; 
 
 | File | Produced by | Covers |
 |---|---|---|
+| `word_par-hlink-frags.docx` | Microsoft Office Word 16 | hyperlinks with a separate `w:anchor` fragment, bookmark-only links, a relative file link (refused) |
+| `word_tbl-props.docx` | Microsoft Macintosh Word 14 (hand-annotated) | XML comments inside `document.xml`, rows with `w:gridBefore` / `w:gridAfter` |
+| `word_having-images.docx` | Microsoft Macintosh Word 14 | body images and an image in the header (relationships of the header part) |
+| `word_comments-rich-para.docx` | Microsoft Office Word 16 | comments (ignored with a warning) |
 | `rapport_libreoffice.docx` | LibreOffice 25.2.3.2, "MS Word 2007 XML" export of `rapport_libreoffice.fodt` | numbering carried by Heading styles, `mc:AlternateContent` text box (wps + VML fallback), `w:tblHeader` row with formatted cells, hyperlink character style (underline), nested bullets, numbered list, footnote, page break stored at the end of the previous paragraph |
 
-**License:** authored for this project; the text is fictitious. Dedicated to the public domain
-(CC0 1.0). No third-party content.
+**Licenses:**
+- `rapport_libreoffice.*`: authored for this project; the text is fictitious. Dedicated to the
+  public domain (CC0 1.0).
+- `word_*.docx`: test documents of python-docx 1.2.0 (sdist, `features/steps/test_files/` and
+  `tests/test_files/`), saved by Microsoft Word as recorded in their `docProps/app.xml`.
+  MIT License, Copyright (c) 2013 Steve Canny: see `LICENSE-python-docx.txt` (must stay with
+  the files). Renamed with a `word_` prefix, otherwise unmodified.
 
 Regenerate a `.docx` after editing its `.fodt` source (then review the golden diff):
 
@@ -19,6 +28,7 @@ cd ../../.. && .venv/bin/pytest tests/golden --update-goldens && git diff tests/
 ```
 
 LibreOffice is only a fixture-authoring tool here, never a runtime or test dependency: the
-committed `.docx` is what the tests read. Still wanted: a sample saved by Microsoft Word itself
-(Word-specific output such as `w:smartTag`, `w:tblLook w:val`, `w:customXml` is covered by
-`tests/integration/test_docx_regressions.py` with hand-written XML in the shape Word emits).
+committed `.docx` is what the tests read. Word-specific constructs not present in these samples
+(`w:smartTag`, `w:tblLook w:val`, `w:customXml`) are covered by
+`tests/integration/test_docx_regressions.py` with hand-written XML in the shape Word emits.
+All 47 python-docx test documents convert without error (checked when these were added).

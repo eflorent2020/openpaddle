@@ -8,4 +8,4 @@ a \* b \_ c \[d\] (e) \`f\` \\ g \<h> | i \~\~j\~\~
 
 1\. pas une liste ordonnée
 
-snake\_case\_word et 10.5 %
+snake_case_word et 10.5 %

@@ -325,3 +325,46 @@ def test_image_inside_html_table_is_an_img_tag() -> None:
     assert '<img src="data:image/png;base64,iVBORw==" alt="logo &quot;A&quot;">' in embedded
     none = md(document, RenderOptions(images="none"))
     assert "<img" not in none
+
+
+def test_intraword_italic_uses_asterisks() -> None:
+    p = ir.Paragraph(
+        meta=meta(),
+        inlines=[ir.Text(text="un"), ir.Text(text="believ", italic=True), ir.Text(text="able")],
+    )
+    assert md(doc(p)) == "un*believ*able\n"
+    spaced = ir.Paragraph(
+        meta=meta(),
+        inlines=[ir.Text(text="un "), ir.Text(text="mot", italic=True), ir.Text(text=" seul")],
+    )
+    assert md(doc(spaced)) == "un _mot_ seul\n"
+    # touching on one side is enough; bold + italic intraword
+    left = ir.Paragraph(
+        meta=meta(), inlines=[ir.Text(text="x"), ir.Text(text="y", italic=True, bold=True)]
+    )
+    assert md(doc(left)) == "x***y***\n"
+
+
+def test_code_block_content_is_preserved_exactly() -> None:
+    code = ir.CodeBlock(meta=meta(), text="a\n\n\n\nb   \n  c  ")
+    out = md(doc(para("avant"), code, para("après")))
+    assert out == "avant\n\n```\na\n\n\n\nb   \n  c  \n```\n\naprès\n"
+    # a fence-like line inside a longer fence does not close it
+    nested = ir.CodeBlock(meta=meta(), text="```\n\n\nx")
+    assert md(doc(nested)) == "````\n```\n\n\nx\n````\n"
+
+
+def test_asset_ids_list_only_rendered_images() -> None:
+    body_img = ir.Image(meta=meta(), asset_id="img_001", alt="corps")
+    logo = ir.Image(meta=meta(), asset_id="img_002", alt="logo")
+    header = ir.Header(meta=meta(), blocks=[logo])
+    assets = [
+        ir.Asset(id="img_001", format="png", data=b"1"),
+        ir.Asset(id="img_002", format="png", data=b"2"),
+    ]
+    document = ir.Document(blocks=[body_img, body_img, header], assets=assets)
+    assert render(document).asset_ids == ["img_001"]  # header excluded, no duplicates
+    included = render(document, RenderOptions(include_headers_footers=True))
+    assert included.asset_ids == ["img_001", "img_002"]
+    assert render(document, RenderOptions(images="embed")).asset_ids == []
+    assert render(document, RenderOptions(images="none")).asset_ids == []

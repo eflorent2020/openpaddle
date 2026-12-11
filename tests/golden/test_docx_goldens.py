@@ -12,6 +12,7 @@ import pytest
 from app.documents.docx.extractor import extract_docx
 from app.documents.markdown.renderer import RenderOptions, render
 from tests.fixtures.docx_builders import BUILDERS
+from tests.golden.goldens import check_golden
 
 EXPECTED = Path(__file__).parent / "expected"
 
@@ -25,10 +26,7 @@ OPTIONS: dict[str, RenderOptions] = {
 def test_docx_golden(name: str, update_goldens: bool) -> None:
     data = BUILDERS[name]()
     doc = extract_docx(data, filename=f"{name}.docx")
-    markdown = render(doc, OPTIONS.get(name)).markdown
-    path = EXPECTED / f"docx_{name}.md"
-    if update_goldens:
-        EXPECTED.mkdir(parents=True, exist_ok=True)
-        path.write_text(markdown, encoding="utf-8")
-    assert path.exists(), f"missing golden {path}; run: pytest --update-goldens"
-    assert markdown == path.read_text(encoding="utf-8")
+    result = render(doc, OPTIONS.get(name))
+    check_golden(
+        EXPECTED / f"docx_{name}", result.markdown, doc.warnings + result.warnings, update_goldens
+    )

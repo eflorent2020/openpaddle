@@ -6,7 +6,36 @@ from app.documents.markdown.escape import escape_text, escape_url, pipe_cell, sa
 
 
 def test_always_escaped() -> None:
-    assert escape_text("a*b_c[d]e`f\\g<h") == "a\\*b\\_c\\[d\\]e\\`f\\\\g\\<h"
+    assert escape_text("a*b_c[d]e`f\\g<h") == "a\\*b_c\\[d\\]e\\`f\\\\g\\<h"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("snake_case_word", "snake_case_word"),  # intraword: inert in GFM
+        ("_lead", "\\_lead"),
+        ("trail_", "trail\\_"),
+        ("a _ b", "a \\_ b"),
+        ("__init__", "\\_\\_init\\_\\_"),
+        ("été_2026", "été_2026"),  # accented letters count as letters
+        ("x_ y", "x\\_ y"),
+    ],
+)
+def test_underscore_only_at_word_boundaries(text: str, expected: str) -> None:
+    assert escape_text(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("AT&amp;T", "AT\\&amp;T"),  # would display as AT&T otherwise
+        ("&#233; et &#xE9;", "\\&#233; et \\&#xE9;"),
+        ("R&D, a & b, &", "R&D, a & b, &"),  # not entities: left alone
+        ("&nbsp", "&nbsp"),  # no semicolon: not an entity
+    ],
+)
+def test_ampersand_only_before_entities(text: str, expected: str) -> None:
+    assert escape_text(text) == expected
 
 
 def test_line_start_only() -> None:

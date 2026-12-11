@@ -15,7 +15,7 @@ from lxml import etree
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
-_HEADING_ID = re.compile(r"^heading(\d)$", re.IGNORECASE)
+_HEADING_ID = re.compile(r"^heading ?(\d)$", re.IGNORECASE)
 _TOGGLE_TAGS = ("b", "i", "strike", "vanish")
 
 
@@ -81,12 +81,21 @@ class StyleResolver:
             if val is not None and val.isdigit():
                 level = int(val)
                 return None if level >= 9 else max(1, min(6, level + 1))
+        # No outline level anywhere: built-in heading styles by id or by name. Style ids are
+        # localized by Word ("Titre1", "Titre"), but built-in style *names* are always stored in
+        # English ("heading 1", "Title"), so both are checked.
         if style_id:
-            match = _HEADING_ID.match(style_id)
-            if match:
-                return max(1, min(6, int(match.group(1))))
-            if style_id.lower() == "title":
-                return 1
+            names = [style_id]
+            style = self._styles.get(style_id)
+            name_el = style.find(f"{W}name") if style is not None else None
+            if name_el is not None and name_el.get(f"{W}val"):
+                names.append(name_el.get(f"{W}val") or "")
+            for name in names:
+                match = _HEADING_ID.match(name)
+                if match:
+                    return max(1, min(6, int(match.group(1))))
+                if name.lower() == "title":
+                    return 1
         return None
 
     def style_num_id(self, style_id: str) -> str | None:
@@ -121,7 +130,8 @@ class StyleResolver:
         if not num_id or num_id == "0":
             return None
         ilvl_el = pick("ilvl")
-        ilvl = int(ilvl_el.get(f"{W}val") or "0") if ilvl_el is not None else 0
+        ilvl_val = ilvl_el.get(f"{W}val") if ilvl_el is not None else None
+        ilvl = int(ilvl_val) if ilvl_val is not None and ilvl_val.isdigit() else 0
         return num_id, ilvl
 
     def run_format(

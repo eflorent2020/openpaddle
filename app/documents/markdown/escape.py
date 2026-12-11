@@ -1,8 +1,12 @@
 """Deterministic Markdown escaping (ARCHITECTURE §4).
 
 Rules (fixed + golden-tested):
-- Always escaped in text: ``\\ ` * _ [ ] <`` and ``~~`` runs (strikethrough),
+- Always escaped in text: ``\\ ` * [ ] <`` and ``~~`` runs (strikethrough),
   ``!`` immediately before ``[``.
+- ``_`` only where it could open or close emphasis: not between two letters/digits, so
+  ``snake_case`` stays as is (GFM ignores intraword ``_``).
+- ``&`` only where it would start an entity (``&amp;``, ``&#233;``, ``&#xE9;``): ``AT&amp;T``
+  must display literally, not as ``AT&T``.
 - Line-start only (when the text really starts a rendered line, see ``escape_text``):
   ``#`` (ATX), ``>`` (quote), ``-``/``+`` followed by a space or alone (bullet),
   ``.``/``)`` after leading digits (ordered marker), and lines made only of ``-`` or ``=``
@@ -24,7 +28,6 @@ _ALWAYS = str.maketrans(
         "\\": "\\\\",
         "`": "\\`",
         "*": "\\*",
-        "_": "\\_",
         "[": "\\[",
         "]": "\\]",
         "<": "\\<",
@@ -39,6 +42,7 @@ _LINE_START_ORDERED = re.compile(r"^( {0,3})(\d{1,9})([.)])(\s|$)")
 # break). `***`/`___` are already safe: '*' and '_' are always escaped.
 _LINE_START_RULE = re.compile(r"^( {0,3})(-{2,}|=+)(\s*)$")
 _WS_RUN = re.compile(r"\s+")
+_ENTITY_START = re.compile(r"&(?=#[0-9]+;|#[xX][0-9a-fA-F]+;|[A-Za-z][A-Za-z0-9]*;)")
 
 # Link schemes allowed in output (document hyperlinks are untrusted input): ARCHITECTURE §4.
 _ALLOWED_SCHEMES = ("http", "https", "mailto")
@@ -49,6 +53,21 @@ _STRIP_FOR_SCHEME = re.compile(r"[\x00-\x20\x7f]")
 def collapse_whitespace(text: str) -> str:
     """Collapse whitespace runs to single spaces (never applied to code)."""
     return _WS_RUN.sub(" ", text)
+
+
+def _escape_underscores(line: str) -> str:
+    """Escape `_` unless it sits between two alphanumerics (intraword: inert in GFM).
+    Run edges count as non-alphanumeric: escaping there is the safe side."""
+    if "_" not in line:
+        return line
+    out: list[str] = []
+    last = len(line) - 1
+    for i, ch in enumerate(line):
+        if ch == "_" and not (0 < i < last and line[i - 1].isalnum() and line[i + 1].isalnum()):
+            out.append("\\_")
+        else:
+            out.append(ch)
+    return "".join(out)
 
 
 def _escape_line_start(line: str) -> str:
@@ -74,7 +93,8 @@ def escape_text(text: str, *, at_line_start: bool = True) -> str:
     out: list[str] = []
     for index, line in enumerate(text.split("\n")):
         # global char escapes first; line-start rules insert backslashes afterwards
-        line = line.translate(_ALWAYS)
+        line = _ENTITY_START.sub("\\\\&", line.translate(_ALWAYS))
+        line = _escape_underscores(line)
         if at_line_start or index > 0:
             line = _escape_line_start(line)
         line = _TILDE_RUN.sub(lambda m: "\\" + "\\".join(m.group(0)), line)
