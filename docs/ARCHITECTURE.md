@@ -381,22 +381,43 @@ pypdfium2 textpage char counts drive classification; pdfplumber parses **only na
   `pdf_mode=text` forces native (garbage → warning, best effort); `pdf_mode=ocr` forces OCR.
   Decision recorded in `pages[].method`; triggering rule logged (not in response).
 - **Text-layer → IR heuristics** (simple, deterministic, golden-tested):
-  - Lines grouped by baseline proximity (gap ≤ 0.5 × median line height); paragraphs by
-    vertical gap statistics (gap > 1.5 × median → new paragraph) and indentation resets.
-  - **2-column layouts**: x-clustering of line origins (bimodal split with gutter ≥ 5% page
-    width, both clusters ≥ 20% of lines) → column-major reading order; ambiguous → single
-    column + `LAYOUT_AMBIGUOUS` warning.
+  - **Lines are assembled from characters** (not pdfplumber's line extraction): vertical
+    overlap ≥ 50% clusters a line; spaces where the gap exceeds 0.18 em; each run keeps bold /
+    italic (font name), superscript (size < 0.8 × line size and raised) and link (pdfplumber
+    hyperlink annotations). Unmapped glyphs (`(cid:N)`) become U+FFFD (a bullet at a line
+    start) and raise `TEXT_LAYER_GARBLED`.
+  - **Columns from vertical evidence only**: lines are split into fragments at gaps > 1.2 em;
+    a gutter is an x band in the middle 40% of the text block crossed by ≤ 25% of the
+    fragments, with ≥ 3 fragments on each side, ≥ 3 side-by-side pairs and real text widths
+    (median ≥ 15% of the page). A single gap in one line is never a gutter (sparse pages
+    stay single-column). Reading order: full-width regions (lines crossing the gutter, and
+    lines above/below the side-by-side span) and, per column region, left then right.
+    `LAYOUT_AMBIGUOUS` when columns are interrupted mid-page or lopsided (< 1/3).
+  - **Paragraphs**: break when the line pitch exceeds 1.25 × the median pitch (glyph boxes
+    often overlap, so box gaps are unusable), on size changes > 10%, list markers, heading /
+    body switches (multi-line headings of one size stay together), bold switches and
+    first-line indents.
+  - **Footnotes**: superscript digit marks with a matching note (smaller text, lower 45% of
+    the page, starting with the same number) → `FootnoteRef` + `Footnote`; marks without a
+    note stay `^n` (a mark never merges into a number).
   - **Headings**: a line is a heading if size > 1.15 × body mode (most common size, weighted
     by char count) or bold and > 1.05 × mode; short lines only (≤ 120 chars, no terminal
     period). The extractor sets `size_hint` = font size; **levels** (max 4) are assigned
     document-wide by `assign_heading_levels()` (§3), shared with the OCR path.
-  - **Lists**: leading glyphs (`-`, `•`, `–`, `▪`) / patterns `1.` `1)` `a)` `i.` + indentation
-    relative to body margin → ListBlock (ordered for numeric/letter/roman).
+  - **Lists**: bullet glyphs (incl. `●○■◦➢✓` and Symbol-font private-use bullets; non-ASCII
+    glyphs may be glued to the text) / `1.` `1)` (also glued before a capital) + indentation →
+    ListBlock. Letter and roman markers are lists only as a sequence of ≥ 2 consecutive values
+    (a, b / i, ii), so "M. Dupont a signé…" stays a paragraph. Section numbers ("1.2 Titre")
+    are not list markers.
+  - **Images** on native pages: pypdfium2 image objects covering 0.5–90% of the page →
+    `Image` + PNG asset, placed by position (backgrounds and decorations skipped).
   - **Tables**: pdfplumber finder, `lines` strategy first, `text` fallback; accept when
     ≥ 2 rows × 2 cols and cell-fill ratio ≥ 0.5 (confidence check); table region chars removed
     from paragraph flow. `is_header` only from the bold/fill first-row signal (§4 Tables).
-  - **Header/footer**: lines repeating (normalized text) in top/bottom 8% band on ≥ 60% of
-    pages (≥ 2 pages) → Header/Footer blocks, removed from body. The same pass runs on **OCR
+  - **Header/footer**: lines repeating in the top/bottom 8% band on ≥ 60% of pages (≥ 2
+    pages), compared with digits ignored ("Page 3 / 12" matches "Page 4 / 12") → Header/
+    Footer blocks, removed from body. A line that is only a page number ("3", "Page 3",
+    "3 / 12") in a band is removed even on a single-page document. The same pass runs on **OCR
     pages too** (over paragraphs and image `ocr_text` in the bands): PP-StructureV3 sometimes
     mislabels a footer (seen as `image` on a degraded scan, paddle-notes §11), and repetition
     across pages is a label-independent signal.

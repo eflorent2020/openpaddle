@@ -368,3 +368,22 @@ def test_asset_ids_list_only_rendered_images() -> None:
     assert included.asset_ids == ["img_001", "img_002"]
     assert render(document, RenderOptions(images="embed")).asset_ids == []
     assert render(document, RenderOptions(images="none")).asset_ids == []
+
+
+def test_join_across_pages_rules() -> None:
+    def p(text: str, page: int, source: str = "native") -> ir.Paragraph:
+        return ir.Paragraph(
+            meta=ir.BlockMeta(source=source, page_number=page),  # type: ignore[arg-type]
+            inlines=[ir.Text(text=text)],
+        )
+
+    assert (
+        md(doc(p("commence et se", 1), p("poursuit ici.", 2))) == "commence et se poursuit ici.\n"
+    )
+    assert md(doc(p("coupé en dévelop-", 1), p("pement.", 2))) == "coupé en développement.\n"
+    # terminal punctuation, uppercase start, same page, gap of a page, OCR: never joined
+    assert md(doc(p("fin.", 1), p("suite", 2))) == "fin.\n\nsuite\n"
+    assert md(doc(p("fin", 1), p("Suite", 2))) == "fin\n\nSuite\n"
+    assert md(doc(p("fin", 1), p("suite", 1))) == "fin\n\nsuite\n"
+    assert md(doc(p("fin", 1), p("suite", 3))) == "fin\n\nsuite\n"
+    assert md(doc(p("fin", 1, "ocr"), p("suite", 2, "ocr"))) == "fin\n\nsuite\n"

@@ -15,11 +15,13 @@ import pytest
 from app.documents import ir
 from app.documents.docx.extractor import extract_docx
 from app.documents.markdown.renderer import render
+from app.documents.pdf.text_extractor import extract_pdf
 from tests.golden.goldens import check_golden
 
 REAL = Path(__file__).resolve().parents[1] / "fixtures" / "real"
 EXPECTED = Path(__file__).parent / "expected"
 SAMPLES = sorted(REAL.glob("*.docx"))
+PDF_SAMPLES = sorted(REAL.glob("*.pdf"))
 
 
 @pytest.mark.parametrize("sample", SAMPLES, ids=[s.stem for s in SAMPLES])
@@ -93,3 +95,58 @@ def test_word_comments_ignored_with_warning() -> None:
     _, markdown, warnings = _word("comments-rich-para")
     assert "Some text worthy of note." in markdown
     assert ir.COMMENTS_IGNORED in warnings
+
+
+@pytest.mark.parametrize("sample", PDF_SAMPLES, ids=[s.stem for s in PDF_SAMPLES])
+def test_real_pdf_golden(sample: Path, update_goldens: bool) -> None:
+    doc = extract_pdf(sample.read_bytes(), filename=sample.name).document
+    result = render(doc)
+    check_golden(
+        EXPECTED / f"real_{sample.stem}",
+        result.markdown,
+        doc.warnings + result.warnings,
+        update_goldens,
+    )
+
+
+def _pdf(name: str) -> tuple[ir.Document, str, list[str]]:
+    doc = extract_pdf((REAL / f"{name}.pdf").read_bytes()).document
+    result = render(doc)
+    return doc, result.markdown, [w.code for w in doc.warnings + result.warnings]
+
+
+def test_libreoffice_pdf_report_structure() -> None:
+    """The review's failures, on a real producer's PDF (LibreOffice export)."""
+    doc, md, warnings = _pdf("rapport_pdf_libreoffice")
+    assert "# Rapport annuel 2026" in md
+    assert "## 1. Introduction" in md and "### 1.1 Contexte" in md  # bold numbered headings
+    assert "**12,4 %**" in md and "_nettement_" in md  # inline bold / italic
+    assert "[le rapport complet](https://example.com/rapport)" in md  # link annotation
+    assert "en 2026[^1]," in md and "[^1]: Chiffres provisoires, non audités." in md  # footnote
+    assert "20261" not in md  # the mark never merges into the number
+    assert "M. Dupont a signé" in md and "1. Dupont" not in md  # not a list
+    assert "- Marché européen en croissance\n  - Allemagne\n  - Espagne\n" in md
+    assert '<td colspan="2">Total des deux régions</td>' in md  # merged cell span
+    assert "<th>Région</th>" in md  # shaded/bold header row
+    assert "![](asset:img_001)" in md and len(doc.assets) == 1  # native-page image
+    assert md.index("![](asset:img_001)") < md.index("Figure 1")
+    assert "qualité du service après-vente." in md  # paragraph joined across the page break
+    assert "Page 1" not in md and "Page 2" not in md and "Rapport annuel 2026\n\n" not in md[20:]
+    assert ir.HEADER_FOOTER_REMOVED in warnings
+    assert "1. Développer le réseau de partenaires.\n2. Lancer" in md
+
+
+def test_libreoffice_pdf_two_columns() -> None:
+    _, md, _ = _pdf("colonnes_libreoffice")
+    order = [
+        "# Analyse comparative des méthodes de conversion documentaire",  # 2-line title: one heading
+        "_Résumé",
+        "## 1. Méthode",
+        "## 2. Résultats",
+        "## 3. Conclusion",
+        "couche texte fiable.",
+    ]
+    positions = [md.index(part) for part in order]
+    assert positions == sorted(positions)
+    assert "déjà une couche texte fiable." in md  # full-width paragraph not split by the gutter
+    assert "Page 1" not in md  # standalone page number on a single page

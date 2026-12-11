@@ -54,7 +54,8 @@ def render(doc: ir.Document, options: RenderOptions | None = None) -> RenderResu
     footers: list[ir.Footer] = []
     last_page: int | None = None
 
-    for block in doc.blocks:
+    blocks = doc.blocks if opts.page_markers else _join_across_pages(doc.blocks)
+    for block in blocks:
         if isinstance(block, ir.Footnote):
             footnotes.append(block)
             continue
@@ -76,8 +77,8 @@ def render(doc: ir.Document, options: RenderOptions | None = None) -> RenderResu
         body.append(ctx.footnote_definitions(footnotes))
 
     if opts.include_headers_footers:
-        for title, blocks in (("Headers", headers), ("Footers", footers)):
-            texts = _dedupe(ctx.block(b) for b in blocks)
+        for title, furniture in (("Headers", headers), ("Footers", footers)):
+            texts = _dedupe(ctx.block(b) for b in furniture)
             if texts:
                 body.append(f"## {title}\n\n" + "\n\n".join(texts))
     elif any(h.blocks for h in headers) or any(f.blocks for f in footers):
@@ -129,6 +130,52 @@ def _dedupe(rendered: Iterable[str]) -> list[str]:
         if text and text not in seen:
             seen.add(text)
             out.append(text)
+    return out
+
+
+_TERMINAL = '.!?:;…»"”)'
+
+
+def _plain_text(inlines: list[ir.Inline]) -> str:
+    out: list[str] = []
+    for node in inlines:
+        if isinstance(node, ir.Text):
+            out.append(node.text)
+        elif isinstance(node, ir.Link):
+            out.append(_plain_text(node.children))
+    return "".join(out)
+
+
+def _join_across_pages(blocks: list[ir.Block]) -> list[ir.Block]:
+    """ARCHITECTURE §4: a native paragraph cut by a page break is one paragraph again.
+    Joined when the paragraph ending page N has no terminal punctuation and the next
+    block — the first of page N+1 — is a paragraph starting lowercase. De-hyphenated like
+    line joins. OCR pages are never joined (their text order is the engine's). Not applied
+    with page markers: the marker must sit between the two parts."""
+    out: list[ir.Block] = []
+    for block in blocks:
+        prev = out[-1] if out else None
+        if (
+            isinstance(block, ir.Paragraph)
+            and isinstance(prev, ir.Paragraph)
+            and prev.meta.source == block.meta.source == "native"
+            and prev.meta.page_number is not None
+            and block.meta.page_number == prev.meta.page_number + 1
+        ):
+            tail = _plain_text(prev.inlines).rstrip()
+            head = _plain_text(block.inlines).lstrip()
+            if tail and head and tail[-1] not in _TERMINAL and head[0].islower():
+                inlines = list(prev.inlines)
+                last = inlines[-1] if inlines else None
+                if isinstance(last, ir.Text) and last.text.rstrip().endswith(
+                    ("-", "\u00ad", "\u2010")
+                ):
+                    inlines[-1] = replace(last, text=last.text.rstrip()[:-1])
+                else:
+                    inlines.append(ir.Text(text=" "))
+                out[-1] = replace(prev, inlines=inlines + list(block.inlines))
+                continue
+        out.append(block)
     return out
 
 
