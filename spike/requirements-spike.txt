@@ -79,7 +79,7 @@ ruamel.yaml==0.19.1
 safetensors==0.8.0
 scikit-learn==1.10.0
 scipy==1.18.1
-sentencepiece==0.2.2
+sentencepiece==0.2.3
 setuptools==84.2.1
 shapely==2.2.0
 six==1.17.0
