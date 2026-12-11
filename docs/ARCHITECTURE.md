@@ -329,8 +329,11 @@ to single spaces (except code/pre); exactly one blank line between blocks; trail
   `tblLook` flag (`firstRow="1"` or legacy bitmask `0x0020`) → `is_header` on the first row
   (§4); nested tables → cell blocks.
 - **Images**: `a:blip` r:embed → part bytes, format sniffed, `img_###` in document order;
-  alt from `wp:docPr/@descr`. `ocr_embedded_images=true` → each image through the OCR engine
-  (counts as OCR pages for credits; counted in `plan()`, so covered by the quota pre-check, §10).
+  alt from `wp:docPr/@descr`. `ocr_embedded_images=true` → each referenced image (anywhere:
+  body, table cells, lists, headers/footers, footnotes) through the OCR engine, except
+  icon-sized ones (< 48 px side or < 20 000 px) and formats that are not OCR inputs (GIF) or
+  do not decode (one `IMAGE_FORMAT_FALLBACK` warning, never a failure). Counts as OCR pages
+  for credits; counted in `plan()`, so covered by the quota pre-check, §10.
 - **Headers/footers**: default section only (v1). **Footnotes** → `Footnote` blocks (GFM `[^n]`);
   **endnotes** appended + warning.
 - **Text boxes** (`w:txbxContent`): text extracted in anchor order → paragraphs +
@@ -445,10 +448,10 @@ committed spike JSON is mapped explicitly.
 |---|---|---|
 | `doc_title` | Heading, level pinned to 1 | – |
 | `paragraph_title` | Heading, `size_hint` = median height of the OCR lines inside the bbox; level by `assign_heading_levels()` (§3) — Phase 0 showed the doc title arriving as `paragraph_title`, so the fixed-H2 mapping would flatten title and sections | – |
-| `text`, `abstract`, `content`, `reference`, `reference_content`, `aside_text` | Paragraph; then list heuristics (same glyph/number patterns as the PDF path) merge consecutive matching blocks → ListBlock | – |
+| `text`, `abstract`, `content`, `reference`, `reference_content`, `aside_text` | Paragraph; then list heuristics (same glyph/number patterns as the PDF path) merge consecutive matching blocks → ListBlock. A block whose first line has a marker is split into one item per marked line (PP-StructureV3 often returns a whole list as one block); unmarked lines continue the previous item | – |
 | `figure_title`, `figure_table_chart_title` | Paragraph (caption kept in reading order; no styling invented) | – |
 | `algorithm` | CodeBlock (text as recognized, no language) | – |
-| `table` | Table from **`block_content`** HTML (§ table sourcing below) | – |
+| `table` | Table from **`block_content`** HTML (§ table sourcing below); empty/unparsable/row-less HTML → Paragraph with the region's text | `UNSUPPORTED_REGION` when unparsable |
 | `image`, `chart`, `seal` | Image (crop of the page image by bbox → asset) + `ocr_text` = the block's text (`block_content`, else OCR lines inside the bbox). Phase 0 follow-up: on a degraded scan the page **footer came back as `image`** with its text in `block_content`, so the text must never be dropped (`images=none` keeps it as a paragraph, §4) | – |
 | `formula` | Formula(kind="latex") when the formula sub-module is enabled; otherwise Image crop | `UNSUPPORTED_REGION` when disabled |
 | `formula_number` | Paragraph (the literal `(n)` as recognized) | – |
@@ -459,10 +462,15 @@ committed spike JSON is mapped explicitly.
 
 - **Table sourcing**: the IR table is parsed (hardened lxml HTML parser) from the table
   block's own `block_content` (Phase 0: it contains the same `<html><body><table>…` as
-  `pred_html`), so there is no index pairing to get wrong. colspan/rowspan from HTML attrs;
+  `pred_html`), so there is no index pairing to get wrong. colspan/rowspan from HTML attrs
+  (model output is untrusted: non-numeric → 1, clamped to [1, 64]);
   `<th>` → `is_header` (never emitted in practice → no header, §4). `table_res_list` is used
   **only for confidence**: the entry whose `cell_box_list` bounding box has the highest IoU
   with `block_bbox` (IoU ≥ 0.5, else no table confidence) supplies `table_ocr_pred.rec_scores`.
+- Coordinates: boxes refer to the image the layout model saw. When orientation/unwarping
+  ran (`model_settings.use_doc_preprocessor`), crops come from
+  `doc_preprocessor_res.output_img`, not the PNG that was sent. Boxes are clamped to the
+  image; a degenerate box (< 2 px) yields no crop.
 - Confidence: block = mean of `overall_ocr_res.rec_scores` whose line-box center lies inside
   `block_bbox`; tables as above; page mean = all line scores. None when no lines. NumPy
   scalars → Python floats inside the adapter.
@@ -474,8 +482,12 @@ committed spike JSON is mapped explicitly.
 - **Languages** (`engines/paddle/languages.py`): public ISO-ish codes → Paddle codes
   (`ja→japan`, `zh→ch`, `zh-Hant→chinese_cht`, `ko→korean`, …) per Phase 0 §7; allowlist
   `OCR_LANGUAGES` validated at startup against `_get_ocr_model_names` (unknown → config error).
-  One request = one language; per-worker **LRU** of pipelines (`OCR_MAX_LOADED_LANGUAGES`),
-  evict = `del` + `gc.collect()`. Latin codes share `latin_PP-OCRv5_mobile_rec`, so mixed
+  One request = one language; per-worker **LRU** of pipelines (`OCR_MAX_LOADED_LANGUAGES`)
+  keyed by **model set** (det, rec): `fr`/`de`/`es`… share one pipeline, so do `ru`/`uk`.
+  Evict = `del` + `gc.collect()`, but paddle does not return native memory (measured), so a
+  worker that evicted asks to be **recycled**; the supervisor restarts it when its lease
+  ends (planned restart: not a crash, no backoff). Codes: Paddle's own keep their
+  underscore (`rs_latin`, `chinese_cht`); ISO tags accept `-` or `_`, any case. Latin codes share `latin_PP-OCRv5_mobile_rec`, so mixed
   FR/EN documents should use `fr` (the default, R6) or any other Latin code — **not** `en`,
   which selects the CJK+EN `PP-OCRv5_server_rec` (French accents untested, Phase 0 §7); `ar`/Devanagari/non-ESLAV Cyrillic fall back to PP-OCRv3 mobile
   (exposed in `/v1/capabilities` with a quality note).
@@ -504,16 +516,25 @@ committed spike JSON is mapped explicitly.
 
 ### 6.2 OcrWorkerPool design
 
-- **Start**: `spawn` context; `OCR_WORKERS` processes (default 1). Each sets
-  `PADDLE_PDX_CACHE_HOME` before imports, builds pipelines for `OCR_PRELOAD_LANGUAGES`,
-  sends `ready` on its duplex `Pipe`.
+- **Start**: `OCR_ENGINE=paddle` (default; `fake` for demos/tests, `none` = native-only
+  server, `/readyz` `not_configured`, OCR-needing documents → `INVALID_OPTIONS`). The app
+  lifespan starts the pool in a background thread so `/readyz` answers `loading` during model
+  load. `spawn` context; `OCR_WORKERS` processes (default 1). Each verifies the manifest,
+  sets `PADDLE_PDX_CACHE_HOME` before imports, cross-checks the language registry against
+  the engine, builds pipelines for `OCR_PRELOAD_LANGUAGES`, sends `ready` on its duplex `Pipe`.
 - **Readiness** (`/readyz`):
   | Pool state | `/readyz` | `checks.ocr_pool` |
   |---|---|---|
   | initial model load not finished (any worker) | 503 | `loading` |
   | all workers ready | 200 | `ok` |
-  | ≥ 1 worker respawning after a kill/crash, initial load done | **200** | `degraded` |
-  | crash-loop (≥ 3 exits in 60 s) or start-up load failed | 503 | `unhealthy` |
+  | ≥ 1 worker respawning after a kill/crash/recycle, initial load done | **200** | `degraded` |
+  | crash-loop (≥ 3 **crashes** in 60 s) or initial load failed / timed out | 503 | `unhealthy` |
+
+  Only unexpected exits count as crashes: a deadline kill (the supervisor doing its job)
+  and a recycle are planned, so slow documents cannot take the pool down. Respawns back off
+  while crashes accumulate (0 s, 1 s, 2 s, 4 s … 60 s) so a broken model dir never spins. An
+  initial load that failed or exceeded `OCR_STARTUP_TIMEOUT_SECONDS` (default 600) recovers
+  on its own as soon as a worker reports `ready` (e.g. models installed afterwards).
 
   Rationale for 200 while respawning: a respawn takes the measured 10–20 s model load
   (Phase 0 §8); native DOCX/PDF requests are unaffected and OCR requests simply wait for a
@@ -534,13 +555,14 @@ committed spike JSON is mapped explicitly.
   and the startup consistency check below.
 - **Dispatch**: page job = `(job_id, png_bytes, language, ocr_options)` sent over the leased
   worker's pipe (encoded PNG bytes — never raw numpy). One **receiver thread per worker**
-  blocks on `conn.recv()` and resolves the job's asyncio future via
-  `loop.call_soon_threadsafe` (the event loop never blocks; the blocking thread is disposable).
+  blocks on `conn.recv()` and resolves the job's `concurrent.futures.Future` (implemented
+  with threads, not asyncio futures: `ConversionService.convert()` is synchronous and runs
+  off the event loop, so no loop bridging is needed; the blocking thread is disposable).
 - **Timeout**: the request deadline is `CONVERT_TIMEOUT_SECONDS` measured from **request
   start** for the native part, **but the OCR clock is restarted when the lease is granted**:
   OCR budget = `CONVERT_TIMEOUT_SECONDS` from lease grant (queue wait is bounded separately by
   `OCR_QUEUE_WAIT_SECONDS`, so waiting never burns OCR budget and a waiter never triggers a
-  kill). A watchdog asyncio task checks leased requests' deadlines. On expiry: SIGKILL **the
+  kill). A watchdog thread checks leased requests' deadlines. On expiry: SIGKILL **the
   worker leased by that request** (it can only be running that request's page) → receiver
   sees EOF → future completes `OCR_TIMEOUT` 504 → lease released → **respawn**. A request that
   times out while still waiting is a 503 (above), never a kill. The receiver thread unblocks
@@ -563,7 +585,8 @@ committed spike JSON is mapped explicitly.
   overshoot (documented limitation; limits keep it bounded).
 - **Shutdown (SIGTERM)**: uvicorn graceful → stop accepting (readiness off), drain in-flight up
   to `--timeout-graceful-shutdown` (30 s), send `shutdown` to workers, terminate stragglers,
-  close DB. Model loading at startup is bounded (120 s) → failure = unhealthy, not hang.
+  close DB. Model loading at startup is bounded (`OCR_STARTUP_TIMEOUT_SECONDS`, 600 s) →
+  failure = unhealthy (self-recovering, above), not hang.
 - **Workers never download models** (paddle-notes §6.1). PaddleX 3.8.0 has no offline flag:
   a model is used iff `<cache>/official_models/<name>/` exists, otherwise it probes 4 hosters
   and downloads (~11 min cold, Phase 0). So:
@@ -577,7 +600,9 @@ committed spike JSON is mapped explicitly.
   - Each worker, **before importing paddle**, checks that the manifest exists, matches the
     current fingerprint, and that every listed directory exists. Otherwise it reports
     `start-up load failed` (`/readyz` 503 `unhealthy`, log: "models missing or stale — run
-    download-models") within seconds instead of downloading inside the 120 s start budget.
+    download-models") within seconds instead of downloading inside the start budget. The
+    fingerprint's language list is `OCR_PRELOAD_LANGUAGES ∪ OCR_LANGUAGES`: adding a language
+    without re-running download-models fails fast instead of downloading at request time.
   - Phase 5 test: an empty model dir → worker fails fast, no network access attempted.
 
 ## 7. Data model & SQLite strategy
@@ -642,8 +667,10 @@ usage_records  id UUID-str PK · request_id unique · user_id FK indexed · api_
 - **ZIP/DOCX safety**: max entries 1000, max total uncompressed 200 MB, max per-entry
   compression ratio 100, entry names checked for absolute paths / `..`, external relationships
   never fetched (hyperlink targets read as strings), hardened lxml parser (§5.1).
-- **Images**: `Image.MAX_IMAGE_PIXELS` from config (default 50 MP); `DecompressionBombError` →
-  `INVALID_FILE`; multi-page TIFF iterated with per-page pixel budget.
+- **Images**: frame count checked against `MAX_PAGES_OCR` **before** decoding; every frame's
+  width × height checked against `MAX_IMAGE_PIXELS` (default 50 MP) before its pixels are
+  decoded → `INVALID_FILE` (explicit check: Pillow's own guard only raises above 2× its global
+  limit and only on the first frame; the global is never mutated). EXIF orientation applied.
 - **PDF**: page count + per-page pixel budget before rasterizing (§5.2).
 - **Logging**: JSON (or text), request IDs, user/key IDs, sizes, timings, error codes.
   **Never** keys, file contents, extracted text. Errors: no stack traces/paths/library/model
@@ -788,6 +815,7 @@ flagged for approval** (PROMPT requires flagging; ★ = new proposal from Phase 
 | PDF_OCR_GARBAGE_RATIO / _MIN_VALID_TOKEN_RATIO | ★0.10 / 0.50 | DOCX_WORDS_PER_PAGE | **3000** |
 | PDF_OCR_IMAGE_COVERAGE / _IMAGE_MAX_CHARS | ★0.80 / 200 | USAGE_MONTHLY_CREDIT_LIMIT | **0 (unlimited)** |
 | MAX_IMAGE_PIXELS | ★50_000_000 | ZIP limits (entries/total MB/ratio) | ★1000 / 200 / 100 |
+| OCR_ENGINE | ★paddle (paddle \| fake \| none) | OCR_STARTUP_TIMEOUT_SECONDS | ★600 |
 
 ## 12. Dependency & license table (D12)
 
@@ -881,7 +909,7 @@ No AGPL/GPL runtime dependencies (explicitly no PyMuPDF, pymupdf4llm, pandoc, Gh
 | R-7 | Native threads can't be killed | deadline overshoot on pathological page | bounded limits; cooperative deadline checks; documented |
 | R-8 | SQLite write contention | auth/usage latency | WAL + busy_timeout; throttled last_used_at; short transactions; 1 uvicorn worker |
 | R-9 | OCR quality: low DPI, RTL, formulas, merged tables; layout mislabels (footer → `image` on a degraded scan) | imperfect markdown | 200 DPI default; warnings; capabilities exposes limits; PP-OCRv3 fallback note for ar/hi; keep image text; cross-page header/footer detection on OCR pages; real-scan fixtures in Phase 5 (follow-up spike: degraded scan, borderless table and multi-page TIFF all fine, paddle-notes §11) |
-| R-10 | Worker crash-loop (bad model dir, OOM) | pool unhealthy | respawn backoff, /readyz red, SERVER_BUSY; clear logs |
+| R-10 | Worker crash-loop (bad model dir, OOM) | pool unhealthy | respawn backoff (0/1/2/4…60 s), /readyz red, SERVER_BUSY, self-recovery on `ready`; deadline kills and recycles never count; clear logs |
 | R-11 | Single uvicorn worker = SPOF for rate-limit state | horizontal scaling breaks limiter | documented; RateLimiter interface → Redis when scaling out |
 | R-12 | Model download at first start (1.1 GB+; HF reachability) | slow/failed cold start | download-models CLI/init container; PADDLE_PDX_MODEL_SOURCE fallbacks; bake option |
 

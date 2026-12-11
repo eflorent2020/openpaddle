@@ -1,0 +1,549 @@
+"""PP-StructureV3 -> Document IR adapter (ARCHITECTURE §5.3, coded from docs/paddle-notes.md).
+
+The ONLY module importing paddleocr/paddlex/paddle (imports are function-local so the
+mapping logic is testable without paddle, against the committed spike JSON).
+Never returns paddle objects; NumPy values are converted to Python types here.
+"""
+
+from __future__ import annotations
+
+import gc
+import io
+import logging
+import os
+import statistics
+from collections import OrderedDict
+from collections.abc import Mapping
+from typing import Any
+
+from lxml import etree
+
+from app.documents import ir
+from app.documents.pdf import layout
+from app.engines.base import OcrPageOptions, OcrPageResult
+from app.engines.paddle import languages
+from app.engines.paddle.models import PaddleInitConfig
+
+logger = logging.getLogger(__name__)
+
+OCR_BOX_TO_FONT_RATIO = 1.13  # measured, paddle-notes §5.1 (DejaVu Sans, 24-52 px)
+
+_TEXT_LABELS = frozenset(
+    {"text", "abstract", "content", "reference", "reference_content", "aside_text"}
+)
+_CAPTION_LABELS = frozenset({"figure_title", "figure_table_chart_title"})
+_IMAGE_LABELS = frozenset({"image", "chart", "seal"})
+_HEADER_LABELS = frozenset({"header", "header_image"})
+_FOOTER_LABELS = frozenset({"footer", "footer_image", "number"})
+
+
+def _py(value: Any) -> Any:
+    """NumPy scalars/arrays -> Python types (never leak numpy into the IR)."""
+    if hasattr(value, "tolist"):
+        return value.tolist()
+    if hasattr(value, "item"):
+        return value.item()
+    return value
+
+
+def _block_dict(block: Any) -> dict[str, Any]:
+    """LayoutBlock.to_dict() returns raw __dict__ (label/content/bbox); recorded JSON
+    uses block_label/block_content/block_bbox. Normalize both to the JSON names."""
+    if isinstance(block, dict):
+        raw = block
+    elif hasattr(block, "to_dict"):
+        raw = block.to_dict()
+    else:
+        raw = vars(block)
+    return {
+        "block_label": raw.get("block_label", raw.get("label")),
+        "block_content": raw.get("block_content", raw.get("content")),
+        "block_bbox": raw.get("block_bbox", raw.get("bbox")),
+        "block_id": raw.get("block_id", raw.get("index")),
+        "block_order": raw.get("block_order", raw.get("order_index")),
+    }
+
+
+def _as_plain(res: Any) -> dict[str, Any]:
+    """Live LayoutParsingResultV2 (dict subclass, LayoutBlock items) or recorded JSON."""
+    root: Any = res
+    if not isinstance(root, Mapping) and hasattr(root, "json"):
+        root = root.json
+    if isinstance(root, Mapping) and "res" in root and "parsing_res_list" not in root:
+        root = root["res"]
+    out = dict(root)
+    out["parsing_res_list"] = [_block_dict(block) for block in out.get("parsing_res_list", [])]
+    return out
+
+
+def _or_none(value: Any, default: Any) -> Any:
+    """None-safe default: `x or default` is invalid for NumPy arrays (ambiguous truth)."""
+    return default if value is None else value
+
+
+def _bbox(block: Mapping[str, Any]) -> tuple[float, float, float, float]:
+    raw = _py(_or_none(block.get("block_bbox"), [0, 0, 0, 0]))
+    return float(raw[0]), float(raw[1]), float(raw[2]), float(raw[3])
+
+
+def _lines_scores(root: Mapping[str, Any]) -> tuple[list[list[float]], list[float]]:
+    ocr = _or_none(root.get("overall_ocr_res"), {})
+    boxes = _py(_or_none(ocr.get("rec_boxes"), []))
+    scores = [float(s) for s in _py(_or_none(ocr.get("rec_scores"), []))]
+    lines = [[float(v) for v in box] for box in boxes]
+    return lines, scores
+
+
+def _center_inside(box: list[float], bbox: tuple[float, float, float, float]) -> bool:
+    cx = (box[0] + box[2]) / 2
+    cy = (box[1] + box[3]) / 2
+    return bbox[0] <= cx <= bbox[2] and bbox[1] <= cy <= bbox[3]
+
+
+def _block_confidence(
+    bbox: tuple[float, float, float, float], lines: list[list[float]], scores: list[float]
+) -> float | None:
+    inside = [s for box, s in zip(lines, scores, strict=True) if _center_inside(box, bbox)]
+    return sum(inside) / len(inside) if inside else None
+
+
+def _size_hint(
+    bbox: tuple[float, float, float, float], lines: list[list[float]], dpi: int
+) -> float:
+    heights = [box[3] - box[1] for box in lines if _center_inside(box, bbox)]
+    height_px = statistics.median(heights) if heights else (bbox[3] - bbox[1])
+    return height_px / OCR_BOX_TO_FONT_RATIO * 72.0 / dpi
+
+
+def _iou(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> float:
+    ix0, iy0 = max(a[0], b[0]), max(a[1], b[1])
+    ix1, iy1 = min(a[2], b[2]), min(a[3], b[3])
+    if ix1 <= ix0 or iy1 <= iy0:
+        return 0.0
+    inter = (ix1 - ix0) * (iy1 - iy0)
+    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / union if union > 0 else 0.0
+
+
+def _table_confidence(
+    bbox: tuple[float, float, float, float], root: Mapping[str, Any]
+) -> float | None:
+    best_iou = 0.0
+    best: Mapping[str, Any] | None = None
+    for entry in root.get("table_res_list", []):
+        cells = _py(_or_none(entry.get("cell_box_list"), []))
+        if not cells:
+            continue
+        xs0 = min(c[0] for c in cells)
+        ys0 = min(c[1] for c in cells)
+        xs1 = max(c[2] for c in cells)
+        ys1 = max(c[3] for c in cells)
+        iou = _iou(bbox, (xs0, ys0, xs1, ys1))
+        if iou > best_iou:
+            best_iou, best = iou, entry
+    if best is None or best_iou < 0.5:
+        return None
+    scores = [
+        float(s)
+        for s in _py(_or_none(_or_none(best.get("table_ocr_pred"), {}).get("rec_scores"), []))
+    ]
+    return sum(scores) / len(scores) if scores else None
+
+
+_MAX_SPAN = 64  # model output is untrusted: a huge colspan must not blow up the grid
+
+
+def _span(value: str | None) -> int:
+    try:
+        return max(1, min(_MAX_SPAN, int(value or 1)))
+    except ValueError:
+        return 1
+
+
+def _html_table(html: str, meta: ir.BlockMeta) -> ir.Table | None:
+    """None when the region holds no parsable table (caller keeps its text)."""
+    if not html.strip():
+        return None
+    # HTMLParser: no external resource loading; libxml2 HTML defaults don't expand entities
+    parser = etree.HTMLParser(no_network=True, recover=True, huge_tree=False)
+    try:
+        root = etree.fromstring(html.encode("utf-8"), parser=parser)
+    except etree.LxmlError:
+        return None
+    if root is None:
+        return None
+    rows: list[list[ir.Cell]] = []
+    for tr in root.iter("tr"):
+        cells: list[ir.Cell] = []
+        for td in tr:
+            if td.tag not in ("td", "th"):
+                continue
+            text = "".join(str(t) for t in td.itertext()).strip()
+            blocks: list[ir.Block] = []
+            if text:
+                for part in text.split("\n"):
+                    if part.strip():
+                        blocks.append(ir.Paragraph(meta=meta, inlines=[ir.Text(text=part.strip())]))
+            cells.append(
+                ir.Cell(
+                    blocks=blocks,
+                    colspan=_span(td.get("colspan")),
+                    rowspan=_span(td.get("rowspan")),
+                    is_header=td.tag == "th",
+                )
+            )
+        if cells:
+            rows.append(cells)
+    if not rows:
+        return None
+    return ir.Table(meta=meta, rows=rows)
+
+
+def _crop_asset(
+    page_png: bytes | None,
+    bbox: tuple[float, float, float, float],
+    asset_id: str,
+    page_number: int,
+) -> ir.Asset | None:
+    if page_png is None:
+        return None
+    from PIL import Image
+
+    with Image.open(io.BytesIO(page_png)) as image:
+        x0 = max(0, min(image.width, int(bbox[0])))
+        y0 = max(0, min(image.height, int(bbox[1])))
+        x1 = max(0, min(image.width, int(bbox[2])))
+        y1 = max(0, min(image.height, int(bbox[3])))
+        if x1 - x0 < 2 or y1 - y0 < 2:  # missing/degenerate box: nothing to crop
+            return None
+        crop = image.convert("RGB").crop((x0, y0, x1, y1))
+        out = io.BytesIO()
+        crop.save(out, format="PNG")
+    return ir.Asset(id=asset_id, format="png", data=out.getvalue(), page_number=page_number)
+
+
+def _text_of(block: Mapping[str, Any]) -> str:
+    return str(block.get("block_content") or "").strip()
+
+
+def _plain_text(html: str) -> str:
+    """Text of an unparsable table region (tags dropped, never rendered as HTML)."""
+    try:
+        root = etree.fromstring(
+            html.encode("utf-8"), parser=etree.HTMLParser(no_network=True, recover=True)
+        )
+    except etree.LxmlError:
+        return ""
+    if root is None:
+        return ""
+    return " ".join(" ".join(str(t) for t in root.itertext()).split())
+
+
+_RunItem = tuple[layout.Marker, float, str, float | None]
+
+
+def _list_items(content: str, x0: float, confidence: float | None) -> list[_RunItem]:
+    """A text block whose first line carries a list marker -> one item per marked line.
+
+    PP-StructureV3 often returns a whole list as one block ("• a\n• b"); lines without a
+    marker continue the previous item (wrapped item text)."""
+    lines = [ln.strip() for ln in content.split("\n") if ln.strip()]
+    if not lines or layout.list_marker(lines[0]) is None:
+        return []
+    items: list[_RunItem] = []
+    for line in lines:
+        marker = layout.list_marker(line)
+        if marker is not None:
+            items.append((marker, x0, line, confidence))
+        else:
+            m, x, text, conf = items[-1]
+            items[-1] = (m, x, f"{text} {line}", conf)
+    return items
+
+
+def adapt_page(
+    res: Any,
+    page_png: bytes | None,
+    page_number: int,
+    dpi: int,
+    formula_enabled: bool,
+) -> OcrPageResult:
+    """Map one PP-StructureV3 page result to IR blocks (list order = reading order)."""
+    root = _as_plain(res)
+    lines, scores = _lines_scores(root)
+    mean_confidence = sum(scores) / len(scores) if scores else None
+    blocks: list[ir.Block] = []
+    assets: list[ir.Asset] = []
+    warnings: list[ir.ConversionWarning] = []
+
+    # pending run of consecutive list-like items: (marker, x0, item text, confidence)
+    run: list[_RunItem] = []
+
+    def build_list(items: list[_RunItem]) -> list[ir.Block]:
+        values = layout.sequence_values([it[0] for it in items]) or [it[0].value for it in items]
+        depths = layout.indent_depths([it[1] for it in items])
+        roots: list[ir.Block] = []
+        stack: list[tuple[int, ir.ListBlock]] = []
+        for (marker, x0, content, confidence), value in zip(items, values, strict=True):
+            depth = depths[x0]
+            meta = ir.BlockMeta(source="ocr", page_number=page_number, confidence=confidence)
+            text = content[marker.length :].strip()
+            item = ir.ListItem(blocks=[ir.Paragraph(meta=meta, inlines=[ir.Text(text=text)])])
+            while stack and stack[-1][0] > depth:
+                stack.pop()
+            if stack and stack[-1][0] == depth and stack[-1][1].ordered == marker.ordered:
+                stack[-1][1].items.append(item)
+                continue
+            if stack and stack[-1][0] == depth:
+                stack.pop()
+            new_list = ir.ListBlock(meta=meta, ordered=marker.ordered, start=value, items=[item])
+            if stack:
+                parent = stack[-1][1]
+                if parent.items:
+                    parent.items[-1].blocks.append(new_list)
+                else:
+                    parent.items.append(ir.ListItem(blocks=[new_list]))
+            else:
+                roots.append(new_list)
+            stack.append((depth, new_list))
+        return roots
+
+    def flush_run() -> None:
+        if not run:
+            return
+        items = list(run)
+        run.clear()
+        if layout.is_marker_sequence([it[0] for it in items]):
+            blocks.extend(build_list(items))
+            return
+        # not a sequence: bullet/decimal segments stay lists, lone letter/roman
+        # candidates ("M. Dupont ...") become paragraphs (same rule as the PDF path)
+        segment: list[_RunItem] = []
+        for item in items:
+            if item[0].kind in ("letter", "roman"):
+                if segment:
+                    blocks.extend(build_list(segment))
+                    segment = []
+                meta = ir.BlockMeta(source="ocr", page_number=page_number, confidence=item[3])
+                blocks.append(ir.Paragraph(meta=meta, inlines=[ir.Text(text=item[2])]))
+            else:
+                segment.append(item)
+        if segment:
+            blocks.extend(build_list(segment))
+
+    for block in root.get("parsing_res_list", []):
+        label = str(block.get("block_label") or "")
+        bbox = _bbox(block)
+        content = _text_of(block)
+        confidence = _block_confidence(bbox, lines, scores)
+        meta = ir.BlockMeta(source="ocr", page_number=page_number, confidence=confidence)
+
+        if label not in _TEXT_LABELS:
+            flush_run()
+
+        if label == "doc_title":
+            # semantic title: pinned to H1 (no size_hint -> never re-ranked by size);
+            # size-ranked headings then start at H2 (headings.assign_heading_levels)
+            blocks.append(ir.Heading(meta=meta, level=1, inlines=[ir.Text(text=content)]))
+        elif label == "paragraph_title":
+            blocks.append(
+                ir.Heading(
+                    meta=meta,
+                    level=2,
+                    inlines=[ir.Text(text=content)],
+                    size_hint=_size_hint(bbox, lines, dpi),
+                )
+            )
+        elif label in _TEXT_LABELS:
+            items = _list_items(content, bbox[0], confidence)
+            if items:
+                run.extend(items)
+            else:
+                flush_run()
+                if content:
+                    blocks.append(ir.Paragraph(meta=meta, inlines=[ir.Text(text=content)]))
+        elif label in _CAPTION_LABELS or label == "formula_number" or label == "footnote":
+            if content:
+                blocks.append(ir.Paragraph(meta=meta, inlines=[ir.Text(text=content)]))
+        elif label == "algorithm":
+            blocks.append(ir.CodeBlock(meta=meta, text=content))
+        elif label == "table":
+            table = _html_table(content, meta)
+            if table is None:
+                warnings.append(
+                    ir.ConversionWarning(
+                        ir.UNSUPPORTED_REGION,
+                        "Table region could not be parsed; kept as text.",
+                        page_number=page_number,
+                    )
+                )
+                text = _plain_text(content)
+                if text:
+                    blocks.append(ir.Paragraph(meta=meta, inlines=[ir.Text(text=text)]))
+            else:
+                table_conf = _table_confidence(bbox, root)
+                if table_conf is not None:
+                    table.meta.confidence = table_conf
+                blocks.append(table)
+        elif label in _IMAGE_LABELS:
+            asset = _crop_asset(
+                page_png, bbox, f"img_p{page_number}_{len(assets) + 1:03d}", page_number
+            )
+            ocr_text = content or None
+            if asset is not None:
+                assets.append(asset)
+                blocks.append(ir.Image(meta=meta, asset_id=asset.id, alt="", ocr_text=ocr_text))
+            elif ocr_text:
+                blocks.append(ir.Paragraph(meta=meta, inlines=[ir.Text(text=ocr_text)]))
+        elif label == "formula":
+            if formula_enabled and content:
+                blocks.append(ir.Formula(meta=meta, kind="latex", content=content))
+            else:
+                warnings.append(
+                    ir.ConversionWarning(
+                        ir.UNSUPPORTED_REGION,
+                        "Formula region kept as image (formula recognition disabled).",
+                        page_number=page_number,
+                    )
+                )
+                asset = _crop_asset(
+                    page_png, bbox, f"img_p{page_number}_{len(assets) + 1:03d}", page_number
+                )
+                if asset is not None:
+                    assets.append(asset)
+                    blocks.append(ir.Image(meta=meta, asset_id=asset.id, alt=""))
+        elif label in _HEADER_LABELS:
+            blocks.append(
+                ir.Header(
+                    meta=meta, blocks=[ir.Paragraph(meta=meta, inlines=[ir.Text(text=content)])]
+                )
+            )
+        elif label in _FOOTER_LABELS:
+            blocks.append(
+                ir.Footer(
+                    meta=meta, blocks=[ir.Paragraph(meta=meta, inlines=[ir.Text(text=content)])]
+                )
+            )
+        else:
+            logger.warning("ocr_unknown_label: %s", label)
+            warnings.append(
+                ir.ConversionWarning(
+                    ir.UNSUPPORTED_REGION,
+                    f"Unsupported region type kept as text: {label}.",
+                    page_number=page_number,
+                )
+            )
+            if content:
+                blocks.append(ir.Paragraph(meta=meta, inlines=[ir.Text(text=content)]))
+    flush_run()
+
+    return OcrPageResult(
+        blocks=blocks, assets=assets, mean_confidence=mean_confidence, warnings=warnings
+    )
+
+
+# ---------------------------------------------------------------- engine side
+
+
+def validate_options(options: OcrPageOptions, init: PaddleInitConfig) -> None:
+    from app.core.exceptions import AppError
+
+    if not languages.is_supported(options.language):
+        raise AppError("UNSUPPORTED_LANGUAGE", f"Unsupported language: {options.language}.")
+    pairs = [
+        (
+            options.use_doc_orientation_classify,
+            init.enable_orientation,
+            "use_doc_orientation_classify",
+        ),
+        (options.use_doc_unwarping, init.enable_unwarping, "use_doc_unwarping"),
+        (options.use_table_recognition, init.enable_tables, "use_table_recognition"),
+        (options.use_formula_recognition, init.enable_formula, "use_formula_recognition"),
+    ]
+    for requested, enabled, name in pairs:
+        if requested is True and not enabled:
+            raise AppError("INVALID_OPTIONS", f"{name} is disabled on this server.")
+    if (
+        options.text_rec_score_thresh is not None
+        and not 0.0 <= options.text_rec_score_thresh <= 1.0
+    ):
+        raise AppError("INVALID_OPTIONS", "text_rec_score_thresh must be within [0, 1].")
+
+
+def build_pipeline(language: str, init: PaddleInitConfig) -> Any:
+    os.environ["PADDLE_PDX_CACHE_HOME"] = init.model_dir
+    from paddleocr import PPStructureV3
+
+    return PPStructureV3(
+        lang=languages.to_paddle(language),
+        device=init.device,
+        cpu_threads=init.cpu_threads,
+        use_table_recognition=init.enable_tables,
+        use_formula_recognition=init.enable_formula,
+        use_doc_orientation_classify=init.enable_orientation,
+        use_doc_unwarping=init.enable_unwarping,
+    )
+
+
+class PipelineCache:
+    """Per-worker LRU of pipelines keyed by model set (det, rec): fr/de/es... share one
+    pipeline, so do ru/uk. Paddle does not return native memory on eviction (measured),
+    so `evictions` lets the worker ask to be recycled once its lease ends."""
+
+    def __init__(self, init: PaddleInitConfig) -> None:
+        self._init = init
+        self._cache: OrderedDict[tuple[str, str], Any] = OrderedDict()
+        self.evictions = 0
+
+    def get(self, language: str) -> Any:
+        key = languages.model_key(language)
+        if key in self._cache:
+            self._cache.move_to_end(key)
+            return self._cache[key]
+        pipeline = build_pipeline(languages.to_paddle(language), self._init)
+        self._cache[key] = pipeline
+        while len(self._cache) > self._init.max_loaded_languages:
+            _, evicted = self._cache.popitem(last=False)
+            del evicted
+            gc.collect()
+            self.evictions += 1
+        return pipeline
+
+
+def predict_page(pipeline: Any, png: bytes, options: OcrPageOptions) -> Any:
+    import numpy as np
+    from PIL import Image
+
+    rgb = np.array(Image.open(io.BytesIO(png)).convert("RGB"))
+    bgr = np.ascontiguousarray(rgb[:, :, ::-1])  # PaddleX expects BGR (Phase 0 §9)
+    kwargs: dict[str, Any] = {}
+    for name in (
+        "use_doc_orientation_classify",
+        "use_doc_unwarping",
+        "use_table_recognition",
+        "use_formula_recognition",
+        "text_rec_score_thresh",
+    ):
+        value = getattr(options, name)
+        if value is not None:
+            kwargs[name] = value
+    return next(iter(pipeline.predict(bgr, **kwargs)))
+
+
+def preprocessed_png(res: Any) -> bytes | None:
+    """Page image the boxes refer to when orientation/unwarping ran: PP-StructureV3
+    reports coordinates on the *preprocessed* image (`doc_preprocessor_res.output_img`,
+    same BGR order as the input), so crops must come from it. None when no
+    preprocessing ran (boxes refer to the PNG that was sent)."""
+    settings = res.get("model_settings") if isinstance(res, Mapping) else None
+    if not isinstance(settings, Mapping) or not settings.get("use_doc_preprocessor"):
+        return None
+    pre = res.get("doc_preprocessor_res")
+    image = pre.get("output_img") if isinstance(pre, Mapping) else None
+    if image is None:
+        return None
+    from PIL import Image
+
+    out = io.BytesIO()
+    Image.fromarray(image[:, :, ::-1]).save(out, format="PNG")
+    return out.getvalue()

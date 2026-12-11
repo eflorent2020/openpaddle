@@ -68,7 +68,7 @@ packages = ["app"]
 exclude = ["migrations", "spike"]
 
 [[tool.mypy.overrides]]
-module = ["pdfplumber.*", "pypdfium2.*", "docx.*", "reportlab.*"]
+module = ["pdfplumber.*", "pypdfium2.*", "docx.*", "reportlab.*", "paddleocr.*", "paddlex.*", "paddle.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

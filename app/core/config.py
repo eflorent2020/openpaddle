@@ -15,7 +15,7 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 _LOG_LEVELS = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
 _DEVICE_RE = re.compile(r"^(cpu|gpu(:\d+)?)$")
-_LANG_CODE_RE = re.compile(r"^[a-z]{2,3}(-[a-z0-9]+)*$")
+_LANG_CODE_RE = re.compile(r"^[a-z]{2,3}([-_][a-z0-9]+)*$")  # zh-tw, rs_latin, chinese_cht
 _MIN_PEPPER_LENGTH = 32
 # Keys are parsed positionally after this prefix (ARCHITECTURE §8): lowercase, ends with `_`.
 _API_KEY_PREFIX_RE = re.compile(r"^[a-z][a-z0-9]{1,15}_$")
@@ -83,6 +83,8 @@ class Settings(BaseSettings):
     pdf_ocr_image_max_chars: int = Field(default=200, ge=0)  # C4
 
     # --- OCR engine ---
+    # paddle: real worker pool | fake: in-process fake workers (tests/demos) | none: no OCR
+    ocr_engine: Literal["paddle", "fake", "none"] = "paddle"
     ocr_device: str = "cpu"
     ocr_workers: int = Field(default=1, ge=1, le=32)
     ocr_queue_max: int = Field(default=8, ge=1)  # requests waiting for a worker lease
@@ -118,6 +120,8 @@ class Settings(BaseSettings):
     ocr_enable_orientation: bool = False
     ocr_enable_unwarping: bool = False
     ocr_cpu_threads: int = Field(default=8, ge=1, le=64)
+    # model load budget for the initial pool start; /readyz says "loading" meanwhile
+    ocr_startup_timeout_seconds: int = Field(default=600, gt=0)
 
     # --- concurrency ---
     native_max_concurrency: int = Field(default=4, ge=1)
@@ -145,6 +149,11 @@ class Settings(BaseSettings):
             if not _LANG_CODE_RE.match(code):
                 raise ValueError(f"invalid language code: {code!r}")
         return codes
+
+    @field_validator("ocr_default_language")
+    @classmethod
+    def _default_lang(cls, value: str) -> str:
+        return value.strip().lower()
 
     @field_validator("log_level")
     @classmethod

@@ -1,7 +1,8 @@
 """Liveness/readiness (PROMPT §3.4): /healthz = process alive; /readyz = dependencies ready.
 
-Phase 2: readiness = database reachable; the OCR worker pool reports `not_configured`
-until Phase 5 wires it in (then readiness requires all workers loaded).
+Readiness = database reachable and the OCR pool `ok` or `degraded` (a worker respawning;
+others still serve). `loading` (initial model load) and `unhealthy` (crash loop / failed
+load) are not ready. OCR_ENGINE=none reports `not_configured` (native-only server).
 """
 
 from __future__ import annotations
@@ -43,8 +44,13 @@ def readyz(request: Request) -> JSONResponse:
     if pool is None:
         checks["ocr_pool"] = "not_configured"
     else:
-        checks["ocr_pool"] = "ok" if pool.is_ready() else "loading"
+        state = pool.state()  # loading | ok | degraded | unhealthy (ARCHITECTURE §6.2)
+        checks["ocr_pool"] = state
 
-    ready = checks["database"] == "ok" and checks["ocr_pool"] in {"ok", "not_configured"}
+    ready = checks["database"] == "ok" and checks["ocr_pool"] in {
+        "ok",
+        "degraded",
+        "not_configured",
+    }
     body = ReadyResponse(status="ready" if ready else "not_ready", checks=checks)
     return JSONResponse(status_code=200 if ready else 503, content=body.model_dump(mode="json"))

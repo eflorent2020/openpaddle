@@ -502,3 +502,35 @@ Conclusions:
    non-headless wheel afterwards.
 6. Still synthetic: all samples are rendered with one font family. Real-world scans
    (`tests/fixtures/real/`, Phase 5) remain the acceptance test.
+
+## 12. Phase 5 implementation findings (live API, 2026-12-11)
+
+Verified by probing the installed engine (adapter coded against these facts):
+
+- The `predict()` result is `LayoutParsingResultV2`, a **dict subclass** (`res["parsing_res_list"]`
+  works), but its items are **`LayoutBlock` objects**, not dicts: attributes `.label`, `.content`,
+  `.bbox` (list), `.index`, `.order_index`, and a **`.to_dict()`** method. The adapter normalizes
+  live results and recorded JSON through the same plain-dict path (`_as_plain`).
+- `table_res_list` items are dict subclasses (`SingleTableRecognitionResult`) with keys
+  `cell_box_list`, `pred_html`, `table_ocr_pred`, `table_region_id`, `neighbor_texts`.
+- `overall_ocr_res.rec_scores` is a plain **list**; `rec_boxes` is an **ndarray (N, 4)**.
+- `res.markdown` also carries `page_continuation_flags` and `page_index` (multi-page PDFs).
+- `lxml.etree.HTMLParser` does **not** accept `resolve_entities` (XMLParser-only); the adapter
+  uses `HTMLParser(no_network=True, recover=True, huge_tree=False)` and `itertext()` for cell text.
+- Live `LayoutBlock.bbox` can differ from the saved JSON `block_bbox` (merged/expanded boxes);
+  the adapter consistently uses `block_bbox` from `to_dict()`/JSON for confidence and crops.
+- Worker processes verify `manifest.json` (fingerprint + model dirs) **before importing paddle**
+  and fail fast (`startup_error`) when models are missing/stale — no runtime downloads
+  (§6.1 design implemented in `app/engines/paddle/models.py` + `worker.py`).
+- Pool implementation note: ARCHITECTURE §6.2 describes asyncio futures; the implementation uses
+  threading + `concurrent.futures` because `ConversionService.convert()` is synchronous
+  (PROMPT §2) and runs off-loop — same lease/kill/respawn guarantees, no loop bridging.
+- `doc_preprocessor_res` is always present in the result; without preprocessing its
+  `output_img` is the input array itself. With orientation/unwarping
+  (`model_settings.use_doc_preprocessor`), every box refers to the *preprocessed* image
+  (`pipeline_v2.py` feeds `doc_preprocessor_images` to layout/OCR), same channel order as the
+  input (BGR): the adapter crops from it (`preprocessed_png`).
+- Pipeline eviction does not return paddle's native memory (RSS kept growing when one worker
+  switched languages in the paddle tests). Consequences: the per-worker cache is keyed by model
+  set (`fr`/`de`/… share the Latin pipeline, `ru`/`uk` the eslav one), and a worker that
+  evicted is recycled by the supervisor at the end of its lease.

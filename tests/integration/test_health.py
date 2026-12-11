@@ -84,3 +84,23 @@ def test_docs_toggle(settings: object) -> None:
     on = settings.model_copy(update={"docs_enabled": True})
     with TC(create_app(on)) as c:
         assert c.get("/docs").status_code == 200
+
+
+def test_readyz_tracks_fake_pool_loading_then_ok(settings) -> None:  # type: ignore[no-untyped-def]
+    import time
+
+    from app.main import create_app
+
+    app = create_app(settings.model_copy(update={"ocr_engine": "fake"}))
+    with TestClient(app) as client:
+        states = []
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            body = client.get("/readyz").json()
+            states.append(body["checks"]["ocr_pool"])
+            if states[-1] == "ok":
+                break
+            time.sleep(0.1)
+        assert states[-1] == "ok"
+        assert set(states) <= {"loading", "ok"}
+        assert app.state.conversion_service is not None

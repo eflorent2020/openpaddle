@@ -33,6 +33,7 @@ def settings(tmp_path: Path) -> Settings:
         app_env="development",
         api_key_pepper="test-pepper",
         log_format="text",
+        ocr_engine="none",  # app-level tests never spawn OCR workers
     )
 
 

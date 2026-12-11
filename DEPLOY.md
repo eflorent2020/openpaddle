@@ -118,7 +118,9 @@ image is never removed.
   (`docker compose exec api python -m app.cli create-user …`, Phase 6).
 - **Models (Phase 5):** downloaded once into `ocr_models` with
   `docker compose exec api python -m app.cli download-models`; workers never download on their own
-  (ARCHITECTURE §6.2).
+  (ARCHITECTURE §6.2). Re-run it after changing `OCR_LANGUAGES`, `OCR_PRELOAD_LANGUAGES`, an
+  `OCR_ENABLE_*` flag or the paddle versions: until then `/readyz` reports `unhealthy` (models
+  stale) and recovers by itself once the models are in place.
 
 ## Removing it
 

@@ -485,3 +485,26 @@ BUILDERS: dict[str, Callable[[], bytes]] = {
     "equations": build_equations,
     "sdt_hidden_comments": build_sdt_hidden_comments,
 }
+
+
+def image_bytes_sized(color: tuple[int, int, int], size: int, fmt: str = "PNG") -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", (size, size), color).save(buf, format=fmt)
+    return buf.getvalue()
+
+
+def build_images_for_ocr() -> bytes:
+    """OCR candidates: a body image and one inside a table cell (200 px); not candidates:
+    a 16 px icon and a GIF (an accepted DOCX image, not an OCR input)."""
+    d = Document()
+    d.add_paragraph("Avant les images.")
+    d.add_picture(io.BytesIO(image_bytes_sized((255, 0, 0), 200)))
+    d.add_picture(io.BytesIO(image_bytes_sized((0, 255, 0), 16)))
+    table = d.add_table(rows=1, cols=2)
+    table.cell(0, 0).paragraphs[0].add_run().add_picture(
+        io.BytesIO(image_bytes_sized((0, 0, 255), 200))
+    )
+    table.cell(0, 1).paragraphs[0].text = "Légende"
+    d.add_picture(io.BytesIO(image_bytes_sized((9, 9, 9), 200, fmt="GIF")))
+    d.add_paragraph("Après les images.")
+    return save(d)

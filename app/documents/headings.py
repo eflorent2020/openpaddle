@@ -4,6 +4,8 @@ Extractors set `Heading.size_hint` (PDF: font size; OCR: box height converted to
 After page assembly, distinct size_hint values are clustered (values within 15% merged),
 ranked descending, and mapped rank -> level 1..4. Deterministic, document-wide.
 DOCX headings (size_hint None) keep their style/outline levels — never re-ranked.
+A pinned title (size_hint None, level 1: OCR `doc_title`) keeps H1 and shifts the
+size-ranked headings down one level, so a large section title cannot outrank it.
 """
 
 from __future__ import annotations
@@ -28,9 +30,11 @@ def _iter_headings(blocks: list[ir.Block]) -> list[ir.Heading]:
 
 
 def assign_heading_levels(document: ir.Document) -> None:
-    hinted = [h for h in _iter_headings(document.blocks) if h.size_hint is not None]
+    headings = _iter_headings(document.blocks)
+    hinted = [h for h in headings if h.size_hint is not None]
     if not hinted:
         return
+    offset = 1 if any(h.size_hint is None and h.level == 1 for h in headings) else 0
     sizes = sorted({h.size_hint for h in hinted if h.size_hint is not None}, reverse=True)
     anchors: list[float] = []
     for size in sizes:
@@ -41,5 +45,5 @@ def assign_heading_levels(document: ir.Document) -> None:
         assert heading.size_hint is not None
         for rank, anchor in enumerate(anchors, start=1):
             if heading.size_hint >= _MERGE_FACTOR * anchor:
-                heading.level = min(_MAX_LEVEL, rank)
+                heading.level = min(_MAX_LEVEL, rank + offset)
                 break
