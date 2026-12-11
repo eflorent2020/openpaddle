@@ -8,7 +8,7 @@ proxy. Draft: images are built on the host for now; CI-built registry images com
 ```
 Internet ──443──► Caddy (shared, already on the host; owns ports 80/443 + Let's Encrypt)
                     │  imports  <caddy dir>/sites/*.caddy
-                    │  sites/ocr.caddy:  ocr.pianoml.org → ocr-api:8000
+                    │  sites/ocr.caddy:  ocr.e-actes.app → ocr-api:8000
                     ▼
               shared Docker network (EDGE_NETWORK)
                     │
@@ -41,13 +41,37 @@ Host facts this relies on (checked 2026-12-11): Debian 13 trixie (same base as o
 
 ## Prerequisites
 
-1. **DNS:** `ocr.pianoml.org` A → the host (done). Caddy asks Let's Encrypt for the certificate as
+1. **DNS:** `ocr.e-actes.app` A → the host (done). Caddy asks Let's Encrypt for the certificate as
    soon as it loads the site file, so the record must resolve first; repeated failed validations
    hit Let's Encrypt rate limits. No AAAA record unless it points to the host too.
 2. **The proxy imports `sites/*.caddy`.** Check:
    `grep -n 'import sites' /opt/pianoml/edge/caddy/Caddyfile` → one line. If missing, the proxy's
    own deployment has to add it first (its maintainers own that file).
 3. **The shared network exists:** `docker network inspect pianoml-edge >/dev/null && echo ok`.
+
+## Install or update with `deploy/install.sh` (recommended)
+
+One idempotent script, run as root on the host. It fetches the compose files and the Caddy site
+from GitHub, so the host needs no source checkout:
+
+```bash
+ssh root@poney.pianoml.org 'bash -s' < deploy/install.sh                       # follow :main
+ssh root@poney.pianoml.org 'OCR_IMAGE_TAG=1.0.0 bash -s' < deploy/install.sh   # pin a release
+```
+
+The script does the following, in order:
+1. Checks the prerequisites below: the proxy hook, the network, the Caddy container, and that
+   DNS points at this host.
+2. Writes `/opt/ocr` and creates `.env` once (pepper generated, `chmod 600`). On later runs it
+   only updates `OCR_IMAGE`.
+3. Runs `docker compose pull && up -d --no-build`.
+4. Downloads the OCR models if they are missing.
+5. Installs the Caddy site with **validate before reload**. If validation fails, it reverts the
+   site file and reloads nothing.
+6. Checks `https://<domain>/healthz` and `/readyz`.
+
+Settings (env vars): `OCR_DOMAIN` (default `ocr.e-actes.app`), `OCR_IMAGE_TAG`, `OCR_REF`
+(git ref for the compose files), `OCR_LANGUAGES_DEFAULT`.
 
 ## First installation (manual, until CI images)
 
@@ -78,8 +102,8 @@ docker exec pianoml-edge-caddy-1 caddy validate --config /etc/caddy/Caddyfile \
   && docker exec pianoml-edge-caddy-1 caddy reload --config /etc/caddy/Caddyfile
 
 # 5. Check
-curl -sS https://ocr.pianoml.org/healthz      # {"status":"ok"} + X-Request-ID header
-curl -sS https://ocr.pianoml.org/readyz
+curl -sS https://ocr.e-actes.app/healthz      # {"status":"ok"} + X-Request-ID header
+curl -sS https://ocr.e-actes.app/readyz
 ```
 
 **Always `caddy validate` before `caddy reload`.** The proxy serves other sites; a broken

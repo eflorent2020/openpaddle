@@ -1,7 +1,7 @@
 # Site file for the host's shared Caddy (see DEPLOY.md). Installed as <caddy dir>/sites/ocr.caddy;
 # the main Caddyfile imports sites/*.caddy. The DNS name must point to the host before this file is
 # installed: Caddy requests the Let's Encrypt certificate as soon as it loads the site.
-ocr.pianoml.org {
+ocr.e-actes.app {
 	encode zstd gzip
 
 	# Edge cap on request bodies. The app enforces the exact limit while streaming
