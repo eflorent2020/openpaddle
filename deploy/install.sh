@@ -86,10 +86,12 @@ chmod 600 "$DIR/.env"
 
 cd "$DIR"
 log "3. pull + up ($IMAGE)"
-docker compose pull api
-docker compose up -d --no-build --remove-orphans
+docker compose pull --quiet api </dev/null
+docker compose up -d --no-build --remove-orphans </dev/null
 
-api_py() { docker compose exec -T api python -c "$1"; }
+# </dev/null on every exec: when this script is piped in (`ssh ... 'bash -s' < install.sh`),
+# stdin IS the script, and an exec would swallow the rest of it.
+api_py() { docker compose exec -T api python -c "$1" </dev/null; }
 readyz='import json, urllib.request, urllib.error
 try:
     body = urllib.request.urlopen("http://127.0.0.1:8000/readyz", timeout=4).read()
@@ -102,14 +104,14 @@ for _ in $(seq 90); do
     echo -n .; sleep 2
 done
 echo
-[ -n "${state:-}" ] || { docker compose logs --tail 40 api; die "API did not start"; }
+[ -n "${state:-}" ] || { docker compose logs --tail 40 api </dev/null; die "API did not start"; }
 echo "API up, ocr_pool=$state"
 
 log "4. OCR models"
 if [ "$state" = ok ] || [ "$state" = degraded ]; then
     echo "pool ready: models present"
 else
-    docker compose exec -T api python -m app.cli download-models \
+    docker compose exec -T api python -m app.cli download-models </dev/null \
         2>&1 | grep -vE 'Creating model|already exist|Downloading|Fetching|%\|' || true
     echo -n "waiting for the OCR pool"
     for _ in $(seq 120); do
@@ -118,7 +120,7 @@ else
         echo -n .; sleep 2
     done
     echo
-    [ "$state" = ok ] || { docker compose logs --tail 40 api; die "OCR pool not ready ($state)"; }
+    [ "$state" = ok ] || { docker compose logs --tail 40 api </dev/null; die "OCR pool not ready ($state)"; }
 fi
 echo "ocr_pool=ok"
 
@@ -132,12 +134,12 @@ if [ "$previous" = "$(cat "$tmp/site.caddy")" ]; then
     echo "site file unchanged: no reload"
 else
     install -m 0644 "$tmp/site.caddy" "$site"
-    if docker exec "$CADDY_CONTAINER" caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1; then
-        docker exec "$CADDY_CONTAINER" caddy reload --config /etc/caddy/Caddyfile
+    if docker exec "$CADDY_CONTAINER" caddy validate --config /etc/caddy/Caddyfile </dev/null >/dev/null 2>&1; then
+        docker exec "$CADDY_CONTAINER" caddy reload --config /etc/caddy/Caddyfile </dev/null
         echo "validated + reloaded"
     else
         if [ -n "$previous" ]; then printf '%s\n' "$previous" > "$site"; else rm -f "$site"; fi
-        docker exec "$CADDY_CONTAINER" caddy validate --config /etc/caddy/Caddyfile || true
+        docker exec "$CADDY_CONTAINER" caddy validate --config /etc/caddy/Caddyfile </dev/null || true
         die "caddy validate failed: our site file was reverted, nothing reloaded"
     fi
 fi
