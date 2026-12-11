@@ -44,7 +44,8 @@ HTTP (FastAPI, uvicorn --workers 1)
                            execute(ConversionPlan) → ConversionResult (no HTTP/DB knowledge)
     usage_service.py       short post-processing transaction
     api_key_service.py  user_service.py  rate_limit.py (interface + in-memory impl)
-  cli.py           create-user / create-key / list-users / deactivate-user / revoke-key /
+  cli.py           create-user / create-key / list-users / deactivate-user / activate-user /
+                   revoke-key /
                    download-models
 ```
 
@@ -467,6 +468,10 @@ committed spike JSON is mapped explicitly.
   `<th>` → `is_header` (never emitted in practice → no header, §4). `table_res_list` is used
   **only for confidence**: the entry whose `cell_box_list` bounding box has the highest IoU
   with `block_bbox` (IoU ≥ 0.5, else no table confidence) supplies `table_ocr_pred.rec_scores`.
+- Line joining: `block_content` glues wrapped lines with no separator ("progresséde"); text
+  blocks are re-joined from their own `overall_ocr_res.rec_texts` lines (space at a wrap, none
+  for CJK, PDF-path de-hyphenation) when those lines reproduce the content exactly up to
+  whitespace, else the content is kept. The same lines drive list-item splitting.
 - Coordinates: boxes refer to the image the layout model saw. When orientation/unwarping
   ran (`model_settings.use_doc_preprocessor`), crops come from
   `doc_preprocessor_res.output_img`, not the PNG that was sent. Boxes are clamped to the
@@ -579,8 +584,11 @@ committed spike JSON is mapped explicitly.
 - **Worker loop**: recv page job → LRU-get pipeline (build on miss) → `predict(ndarray BGR)` →
   adapter → IR blocks + PageInfo + warnings (pickled dataclasses, small) → send. Errors caught,
   mapped to codes, sent as `error` messages; paddle objects never leave the worker.
-- **Native extraction**: `anyio.to_thread.run_sync` under a `CapacityLimiter(NATIVE_MAX_CONCURRENCY)`
-  (default 4). Threads can't be killed → native path is bounded by page limits and checks the
+- **Native extraction**: `convert()` runs via `anyio.to_thread.run_sync`; inside it, CPU-bound
+  native work (extraction, rasterizing, image decoding, rendering) takes one of
+  `NATIVE_MAX_CONCURRENCY` slots (default 4, a semaphore in `ConversionService`). Waiting for a
+  lease and OCR never hold a slot, so OCR traffic cannot starve DOCX/text-PDF requests and the
+  OCR queue (`OCR_QUEUE_MAX`) really is the OCR bound. Threads can't be killed → native path is bounded by page limits and checks the
   request deadline **between pages/stages** (cooperative); a single pathological page can
   overshoot (documented limitation; limits keep it bounded).
 - **Shutdown (SIGTERM)**: uvicorn graceful → stop accepting (readiness off), drain in-flight up
@@ -654,10 +662,16 @@ usage_records  id UUID-str PK · request_id unique · user_id FK indexed · api_
   DB stores `key_prefix` = `public_id` (lookup, unique index) + `key_hash =
   HMAC-SHA256(API_KEY_PEPPER, full_key)`; verification `hmac.compare_digest`. Lookup miss and
   HMAC mismatch both → `API_KEY_INVALID` (same response). Plaintext shown **once** (registration / key creation). Pepper
-  required outside development (Settings validation). Expiry + soft revoke; revoking the last
-  active key → 409 `LAST_ACTIVE_KEY`.
-- **Ingest limits while streaming**: multipart — read `file` in chunks, abort >
-  `MAX_UPLOAD_SIZE_MB` (413) before full parse; JSON — enforce base64 length ≤
+  required outside development (Settings validation). Expiry (timezone-aware, in the future)
+  + soft revoke; revoking the last **usable** key (active, not expired) → 409
+  `LAST_ACTIVE_KEY` — one conditional `UPDATE` (plus a user-row lock on PostgreSQL), so two
+  concurrent revokes cannot both pass; an expired key can always be revoked. At most
+  `MAX_API_KEYS_PER_USER` (20) usable keys per user (422 beyond). The 32-bit public id is
+  re-drawn on a prefix collision; a registration race on the unique email → 409.
+- **Ingest limits while streaming**: the raw ASGI body stream is counted *before* any parser:
+  Content-Length pre-check, then a byte counter around `receive` aborts with 413 past the
+  limit (+1 MB multipart slack) — chunked uploads cannot spool an unbounded body to disk.
+  Malformed multipart → 422 `INVALID_REQUEST`. JSON — enforce base64 length ≤
   decoded-limit × 4/3 + slack while reading, `base64.b64decode(validate=True)`;
   `data:` URI prefixes **rejected** with a clear message (R7). Options JSON parsed by the same
   `ConvertOptions` model (extra=forbid → 422).
@@ -693,12 +707,13 @@ Base: JSON; every response has `X-Request-ID`. Errors: `{"error": {"code","messa
 | DELETE | `/v1/keys/{key_id}` | key | `revokeKey` | soft revoke; last active key → 409 |
 | POST | `/v1/convert` | key | `convertDocument` | document → markdown (§9.2) |
 | GET | `/v1/usage` | key | `getUsage` | totals, month credits vs quota, per-day series `?from=&to=`, recent requests (paginated `?limit=&offset=`) |
-| GET | `/v1/capabilities` | none | `getCapabilities` | formats, languages (+shared-model info), limits, enabled OCR features |
+| GET | `/v1/capabilities` | none | `getCapabilities` | formats, languages (+shared-model info), limits, enabled OCR features (`ocr.available=false`, no languages/image formats when `OCR_ENGINE=none`) |
 | GET | `/healthz` | none | `healthz` | process alive |
 | GET | `/readyz` | none | `readyz` | DB reachable + worker pool loaded |
 
 Admin CLI (`python -m app.cli`): `create-user`, `create-key`, `list-users`, `deactivate-user`,
-`revoke-key`, `download-models`, `backup-db`. Works regardless of `REGISTRATION_ENABLED`.
+`activate-user` (extension: the only way back after a deactivation), `revoke-key`,
+`download-models`, `backup-db`. Works regardless of `REGISTRATION_ENABLED`.
 
 ### 9.2 `POST /v1/convert`
 
@@ -725,7 +740,9 @@ width, height, mean_confidence?}]` (empty for DOCX), `assets[{id, format, encodi
 data, page_number}]` (only when `images=reference`), `warnings[{code, message, page_number?}]`,
 `usage{native_pages, ocr_pages, credits, processing_time_ms}`.
 
-**`Accept: text/markdown`** (or `?format=md`): body = raw markdown; headers `X-Request-ID`,
+**`Accept: text/markdown`** (or `?format=md`; `?format=json|md` overrides Accept): body = raw
+markdown when `text/markdown` is explicitly acceptable with q > 0 and at least the q of JSON
+(`application/json`, `application/*`, `*/*`); headers `X-Request-ID`,
 `X-Credits`, `X-Pages-OCR`, `X-Pages-Native`, `X-Processing-Time-Ms`. Errors stay JSON.
 
 ### 9.3 OpenAPI
@@ -815,6 +832,7 @@ flagged for approval** (PROMPT requires flagging; ★ = new proposal from Phase 
 | PDF_OCR_GARBAGE_RATIO / _MIN_VALID_TOKEN_RATIO | ★0.10 / 0.50 | DOCX_WORDS_PER_PAGE | **3000** |
 | PDF_OCR_IMAGE_COVERAGE / _IMAGE_MAX_CHARS | ★0.80 / 200 | USAGE_MONTHLY_CREDIT_LIMIT | **0 (unlimited)** |
 | MAX_IMAGE_PIXELS | ★50_000_000 | ZIP limits (entries/total MB/ratio) | ★1000 / 200 / 100 |
+| MAX_API_KEYS_PER_USER | ★20 | | |
 | OCR_ENGINE | ★paddle (paddle \| fake \| none) | OCR_STARTUP_TIMEOUT_SECONDS | ★600 |
 
 ## 12. Dependency & license table (D12)

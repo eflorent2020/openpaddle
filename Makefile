@@ -13,13 +13,13 @@ test:
 	$(BIN)/pytest --cov=app --cov-report=term-missing:skip-covered
 
 lint:
-	$(BIN)/ruff check app tests
-	$(BIN)/ruff format --check app tests
+	$(BIN)/ruff check app tests scripts
+	$(BIN)/ruff format --check app tests scripts
 	$(BIN)/mypy
 
 format:
-	$(BIN)/ruff format app tests
-	$(BIN)/ruff check --fix app tests
+	$(BIN)/ruff format app tests scripts
+	$(BIN)/ruff check --fix app tests scripts
 
 coverage:
 	$(BIN)/pytest --cov=app --cov-report=term-missing

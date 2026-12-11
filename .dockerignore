@@ -21,3 +21,4 @@ openapi.json
 PROMPT.md
 Makefile
 docker-compose.yml
+.github

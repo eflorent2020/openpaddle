@@ -249,6 +249,12 @@ parsing_res_list, table_res_list, overall_ocr_res
   own IR and render ourselves.
 - Quality notes (clean synthetic pages — see §11 for degraded/borderless/multi-page): near-perfect text; recurring `API`→`APl` (I/l) confusion; FR line-join lost a
   space once ("progresséde"). Adapter should keep line text as recognized (no invented fixes).
+  **Correction (Phase 8 gate):** not "once" — `block_content` joins wrapped lines with *no*
+  separator, systematically (the clean-install gate's scanned page came back as
+  "…texte.Deuxième…"). `overall_ocr_res.rec_texts` keeps each line intact, so the adapter
+  re-joins a block from its own recognized lines (space at a wrap, none for CJK, PDF-path
+  de-hyphenation) — only when those lines reproduce `block_content` exactly up to whitespace;
+  otherwise Paddle's text is kept. Recognized characters are never changed.
 
 ### 5.1 Text-box height vs font size (calibration for heading ranking)
 

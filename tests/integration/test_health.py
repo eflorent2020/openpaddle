@@ -16,7 +16,7 @@ def test_readyz(client: TestClient) -> None:
     body = response.json()
     assert body["status"] == "ready"
     assert body["checks"]["database"] == "ok"
-    assert body["checks"]["ocr_pool"] == "not_configured"
+    assert body["checks"]["ocr_pool"] == "not_configured"  # test default: OCR_ENGINE=none
 
 
 def test_request_id_unique_and_server_generated(client: TestClient) -> None:

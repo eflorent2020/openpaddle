@@ -1,0 +1,28 @@
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    ignore:
+      # The OCR stack moves together and only after the paddle gate (docs/paddle-notes.md §8):
+      # 3.3.x has a CPU oneDNN regression. Upgrade by hand, then run the Paddle workflow.
+      - dependency-name: "paddlepaddle"
+      - dependency-name: "paddleocr"
+      - dependency-name: "paddlex"
+
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    ignore:
+      # The base is pinned to a Debian release (python:3.13-slim-trixie): apt package names
+      # depend on it. Change the release by hand (Dockerfile comment).
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]

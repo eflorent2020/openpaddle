@@ -56,6 +56,7 @@ class Settings(BaseSettings):
 
     # --- auth ---
     api_key_prefix: str = "ocr_"  # fixed per deployment: changing it breaks existing keys
+    max_api_keys_per_user: int = Field(default=20, ge=1)  # active keys; POST /v1/keys cap
     api_key_pepper: SecretStr = SecretStr("")  # never printed by repr/logs
     registration_enabled: bool | None = None  # None -> env-dependent (dev true / prod false)
     docs_enabled: bool | None = None  # None -> env-dependent

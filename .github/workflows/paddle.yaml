@@ -1,0 +1,68 @@
+name: Paddle engine tests
+
+# The opt-in real PP-StructureV3 tests (pytest -m paddle) on CPU, weekly and on demand: they
+# need the paddle stack (~2 GB) and the OCR models (~1.8 GB for fr+en), too heavy for every
+# push. Models are cached across runs, keyed on the pinned paddle versions.
+on:
+  schedule:
+    - cron: "0 4 * * 1"  # Mondays 04:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: paddle-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  paddle:
+    name: pytest -m paddle
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    env:
+      OCR_LANGUAGES: fr,en  # the languages the paddle tests use: fewer models to download
+      OCR_MODEL_DIR: ./models
+      API_KEY_PEPPER: ci-paddle-pepper-0123456789abcdef0123456789
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      # Same system libraries as the image (paddle-notes §1): OpenMP, and libGL/glib for the
+      # non-headless OpenCV wheel paddlex requires.
+      - name: System libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libgomp1 libgl1 libglib2.0-0t64
+
+      - name: Install
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -e ".[dev,paddle]"
+
+      - name: Model cache
+        uses: actions/cache@v6
+        with:
+          path: models/official_models
+          key: paddle-models-${{ hashFiles('pyproject.toml') }}-fr-en
+
+      - name: Download models (no-op on a cache hit)
+        run: .venv/bin/python -m app.cli download-models
+
+      - name: Real-engine tests
+        run: .venv/bin/pytest -m paddle -s -p no:cacheprovider 2>&1 | tee paddle.log
+
+      - name: Timings
+        if: always()
+        run: |
+          {
+            echo "### Paddle engine (CPU, hosted runner)"
+            echo '```'
+            grep -a '^\[paddle\]\|passed\|failed' paddle.log || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

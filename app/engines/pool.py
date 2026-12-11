@@ -281,7 +281,12 @@ class OcrWorkerPool:
     def acquire_lease(self, ocr_pages: int) -> _Lease:
         with self._lock:
             if self.state() == "unhealthy":
-                raise self._busy_error()
+                # not a full queue: models missing/stale or a crash loop
+                raise AppError(
+                    "SERVER_BUSY",
+                    "OCR is temporarily unavailable.",
+                    headers={"Retry-After": "30"},
+                )
             if self._free:
                 handle = self._free.popleft()
                 return self._grant(handle, ocr_pages)
@@ -353,6 +358,9 @@ class OcrWorkerPool:
                         self._grant_waiters_locked()
                     elif self._startup_failed and not self._closed:
                         logger.info("ocr_pool_recovered")
+                        # the failed start-up attempts (e.g. models installed late) are not a
+                        # crash loop of a working pool: do not keep /readyz red for 60 s
+                        self._crashes.clear()
                         self._mark_ready_locked()
             elif kind == "startup_error":
                 handle.startup_error = str(msg[1])

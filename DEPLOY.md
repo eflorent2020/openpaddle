@@ -140,11 +140,27 @@ cd /opt/ocr && docker compose down            # add -v to delete the data and mo
 - Caddy forwards the client address in `X-Forwarded-For`; the API does not use it (rate limits are
   per API key).
 
-## Next: CI-built images
+## Using the CI-built images
 
-Planned: GitHub Actions builds the CPU image on each merge and pushes it to a registry (GHCR). Then:
+`.github/workflows/build.yaml` pushes the CPU image to GHCR after CI and an image smoke test pass:
+`ghcr.io/eflorent2020/openpaddle:main` (every push to `main`), `:sha-<12>` (every build), and
+`:X.Y.Z` / `:X.Y` / `:latest` for `vX.Y.Z` tags. To run from the registry instead of building on
+the host:
 
-- `OCR_IMAGE=ghcr.io/<owner>/<repo>:<tag>` in `.env` (docker-compose.prod.yml already reads it);
-- the host needs only the compose files, `deploy/caddy/ocr.caddy` and `.env`, not the source tree;
-- updating becomes `docker compose pull && docker compose up -d`;
-- the image is ~2 GB (paddle stack), so tags should be pruned in the registry.
+```bash
+# .env on the host
+OCR_IMAGE=ghcr.io/eflorent2020/openpaddle:1.2.3     # pin a release (or :main to follow main)
+
+# private repository -> private package: log in once with a token that has read:packages
+echo "$GHCR_TOKEN" | docker login ghcr.io -u <github-user> --password-stdin
+
+docker compose pull && docker compose up -d          # update = pull + up
+```
+
+- The host then needs only the compose files, `deploy/caddy/ocr.caddy` and `.env`, not the source tree.
+- Roll back by setting `OCR_IMAGE` to the previous tag (or `:sha-<12>`) and running `up -d`. Migrations
+  only move forward, so roll back across a migration only with a database backup.
+- `cleanup-ghcr.yaml` keeps the last 20 tagged versions; pin releases you may need longer by
+  re-tagging them, or raise `min-versions-to-keep`.
+- The GPU image is built only on demand (Actions → "Build and publish images" → `gpu: true`):
+  `:gpu-<branch|tag>`, `:gpu-sha-<12>`; set it with `OCR_IMAGE_GPU`.

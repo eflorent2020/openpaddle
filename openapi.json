@@ -1,0 +1,2396 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Document-to-Markdown API",
+    "description": "Convert DOCX, PDF and images to GitHub-Flavored Markdown.",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/healthz": {
+      "get": {
+        "tags": [
+          "meta"
+        ],
+        "summary": "Healthz",
+        "operationId": "healthz",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/readyz": {
+      "get": {
+        "tags": [
+          "meta"
+        ],
+        "summary": "Readyz",
+        "operationId": "readyz",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadyResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/capabilities": {
+      "get": {
+        "tags": [
+          "meta",
+          "meta"
+        ],
+        "summary": "Get Capabilities",
+        "operationId": "getCapabilities",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapabilitiesResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/users": {
+      "post": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Register User",
+        "operationId": "registerUser",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "REGISTRATION_DISABLED": {
+                    "summary": "REGISTRATION_DISABLED",
+                    "value": {
+                      "error": {
+                        "code": "REGISTRATION_DISABLED",
+                        "message": "Registration is disabled.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "EMAIL_ALREADY_REGISTERED": {
+                    "summary": "EMAIL_ALREADY_REGISTERED",
+                    "value": {
+                      "error": {
+                        "code": "EMAIL_ALREADY_REGISTERED",
+                        "message": "Email is already registered.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "INVALID_REQUEST": {
+                    "summary": "INVALID_REQUEST",
+                    "value": {
+                      "error": {
+                        "code": "INVALID_REQUEST",
+                        "message": "Invalid request.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me": {
+      "get": {
+        "tags": [
+          "keys"
+        ],
+        "summary": "Get Me",
+        "operationId": "getCurrentUser",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "API_KEY_MISSING": {
+                    "summary": "API_KEY_MISSING",
+                    "value": {
+                      "error": {
+                        "code": "API_KEY_MISSING",
+                        "message": "Missing API key.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  },
+                  "API_KEY_INVALID": {
+                    "summary": "API_KEY_INVALID",
+                    "value": {
+                      "error": {
+                        "code": "API_KEY_INVALID",
+                        "message": "Invalid API key.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  },
+                  "API_KEY_EXPIRED": {
+                    "summary": "API_KEY_EXPIRED",
+                    "value": {
+                      "error": {
+                        "code": "API_KEY_EXPIRED",
+                        "message": "API key has expired.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  },
+                  "API_KEY_REVOKED": {
+                    "summary": "API_KEY_REVOKED",
+                    "value": {
+                      "error": {
+                        "code": "API_KEY_REVOKED",
+                        "message": "API key has been revoked.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "USER_INACTIVE": {
+                    "summary": "USER_INACTIVE",
+                    "value": {
+                      "error": {
+                        "code": "USER_INACTIVE",
+                        "message": "User account is inactive.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/keys": {
+      "get": {
+        "tags": [
+          "keys"
+        ],
+        "summary": "List Keys",
+        "operationId": "listKeys",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/KeyInfo"
+                  },
+                  "type": "array",
+                  "title": "Response Listkeys"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "API_KEY_MISSING": {
+                    "summary": "API_KEY_MISSING",
+                    "value": {
+                      "error": {
+                        "code": "API_KEY_MISSING",
+                        "message": "Missing API key.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  },
+                  "API_KEY_INVALID": {
+                    "summary": "API_KEY_INVALID",
+                    "value": {
+                      "error": {
+                        "code": "API_KEY_INVALID",
+                        "message": "Invalid API key.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  },
+                  "API_KEY_EXPIRED": {
+                    "summary": "API_KEY_EXPIRED",
+                    "value": {
+                      "error": {
+                        "code": "API_KEY_EXPIRED",
+                        "message": "API key has expired.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  },
+                  "API_KEY_REVOKED": {
+                    "summary": "API_KEY_REVOKED",
+                    "value": {
+                      "error": {
+                        "code": "API_KEY_REVOKED",
+                        "message": "API key has been revoked.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "USER_INACTIVE": {
+                    "summary": "USER_INACTIVE",
+                    "value": {
+                      "error": {
+                        "code": "USER_INACTIVE",
+                        "message": "User account is inactive.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "keys"
+        ],
+        "summary": "Create Key",
+        "operationId": "createKey",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KeyCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeyCreatedResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "API_KEY_MISSING": {
+                    "summary": "API_KEY_MISSING",
+                    "value": {
+                      "error": {
+                        "code": "API_KEY_MISSING",
+                        "message": "Missing API key.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  },
+                  "API_KEY_INVALID": {
+                    "summary": "API_KEY_INVALID",
+                    "value": {
+                      "error": {
+                        "code": "API_KEY_INVALID",
+                        "message": "Invalid API key.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  },
+                  "API_KEY_EXPIRED": {
+                    "summary": "API_KEY_EXPIRED",
+                    "value": {
+                      "error": {
+                        "code": "API_KEY_EXPIRED",
+                        "message": "API key has expired.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  },
+                  "API_KEY_REVOKED": {
+                    "summary": "API_KEY_REVOKED",
+                    "value": {
+                      "error": {
+                        "code": "API_KEY_REVOKED",
+                        "message": "API key has been revoked.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "USER_INACTIVE": {
+                    "summary": "USER_INACTIVE",
+                    "value": {
+                      "error": {
+                        "code": "USER_INACTIVE",
+                        "message": "User account is inactive.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "INVALID_REQUEST": {
+                    "summary": "INVALID_REQUEST",
+                    "value": {
+                      "error": {
+                        "code": "INVALID_REQUEST",
+                        "message": "Invalid request.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/keys/{key_id}": {
+      "delete": {
+        "tags": [
+          "keys"
+        ],
+        "summary": "Revoke Key",
+        "operationId": "revokeKey",
+        "parameters": [
+          {
+            "name": "key_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeyInfo"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "API_KEY_MISSING": {
+                    "summary": "API_KEY_MISSING",
+                    "value": {
+                      "error": {
+                        "code": "API_KEY_MISSING",
+                        "message": "Missing API key.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  },
+                  "API_KEY_INVALID": {
+                    "summary": "API_KEY_INVALID",
+                    "value": {
+                      "error": {
+                        "code": "API_KEY_INVALID",
+                        "message": "Invalid API key.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  },
+                  "API_KEY_EXPIRED": {
+                    "summary": "API_KEY_EXPIRED",
+                    "value": {
+                      "error": {
+                        "code": "API_KEY_EXPIRED",
+                        "message": "API key has expired.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  },
+                  "API_KEY_REVOKED": {
+                    "summary": "API_KEY_REVOKED",
+                    "value": {
+                      "error": {
+                        "code": "API_KEY_REVOKED",
+                        "message": "API key has been revoked.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "USER_INACTIVE": {
+                    "summary": "USER_INACTIVE",
+                    "value": {
+                      "error": {
+                        "code": "USER_INACTIVE",
+                        "message": "User account is inactive.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "KEY_NOT_FOUND": {
+                    "summary": "KEY_NOT_FOUND",
+                    "value": {
+                      "error": {
+                        "code": "KEY_NOT_FOUND",
+                        "message": "Key not found.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "LAST_ACTIVE_KEY": {
+                    "summary": "LAST_ACTIVE_KEY",
+                    "value": {
+                      "error": {
+                        "code": "LAST_ACTIVE_KEY",
+                        "message": "Cannot revoke the last active key.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "INVALID_REQUEST": {
+                    "summary": "INVALID_REQUEST",
+                    "value": {
+                      "error": {
+                        "code": "INVALID_REQUEST",
+                        "message": "Invalid request.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
+      }
+    },
+    "/v1/convert": {
+      "post": {
+        "tags": [
+          "convert"
+        ],
+        "summary": "Convert Document",
+        "operationId": "convertDocument",
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "json",
+                    "md"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Response body: 'md' = raw Markdown, 'json' = envelope.",
+              "title": "Format"
+            },
+            "description": "Response body: 'md' = raw Markdown, 'json' = envelope."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Conversion completed. JSON envelope, or raw Markdown with Accept: text/markdown / ?format=md (usage in X-* headers).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConvertResponse"
+                },
+                "examples": {
+                  "scannedPdf": {
+                    "summary": "Scanned PDF (all OCR)",
+                    "value": {
+                      "id": "conv_9f2c1e7a8b4d4f0e9a1b2c3d4e5f6a7b",
+                      "status": "completed",
+                      "created_at": "2026-12-11T08:00:00Z",
+                      "document": {
+                        "filename": "scan.pdf",
+                        "format": "pdf",
+                        "page_count": 1,
+                        "language": "fr"
+                      },
+                      "markdown": "# Rapport scanné\n\nTexte reconnu par OCR.\n",
+                      "pages": [
+                        {
+                          "page_number": 1,
+                          "method": "ocr",
+                          "width": 1654,
+                          "height": 2339,
+                          "mean_confidence": 0.97
+                        }
+                      ],
+                      "assets": [],
+                      "warnings": [],
+                      "usage": {
+                        "native_pages": 0,
+                        "ocr_pages": 1,
+                        "credits": 1,
+                        "processing_time_ms": 16500
+                      }
+                    }
+                  },
+                  "hybridPdf": {
+                    "summary": "Hybrid PDF (text + OCR pages)",
+                    "value": {
+                      "id": "conv_9f2c1e7a8b4d4f0e9a1b2c3d4e5f6a7b",
+                      "status": "completed",
+                      "created_at": "2026-12-11T08:00:00Z",
+                      "document": {
+                        "filename": "hybrid.pdf",
+                        "format": "pdf",
+                        "page_count": 2,
+                        "language": "fr"
+                      },
+                      "markdown": "Page texte native.\n\n# Page scannée\n\nTexte OCR.\n",
+                      "pages": [
+                        {
+                          "page_number": 1,
+                          "method": "text",
+                          "width": 595,
+                          "height": 842
+                        },
+                        {
+                          "page_number": 2,
+                          "method": "ocr",
+                          "width": 1654,
+                          "height": 2339,
+                          "mean_confidence": 0.97
+                        }
+                      ],
+                      "assets": [],
+                      "warnings": [],
+                      "usage": {
+                        "native_pages": 1,
+                        "ocr_pages": 1,
+                        "credits": 2,
+                        "processing_time_ms": 18200
+                      }
+                    }
+                  }
+                }
+              },
+              "text/markdown": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "# Titre\n\nTexte.\n"
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "API_KEY_MISSING": {
+                    "summary": "API_KEY_MISSING",
+                    "value": {
+                      "error": {
+                        "code": "API_KEY_MISSING",
+                        "message": "Missing API key.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  },
+                  "API_KEY_INVALID": {
+                    "summary": "API_KEY_INVALID",
+                    "value": {
+                      "error": {
+                        "code": "API_KEY_INVALID",
+                        "message": "Invalid API key.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  },
+                  "API_KEY_EXPIRED": {
+                    "summary": "API_KEY_EXPIRED",
+                    "value": {
+                      "error": {
+                        "code": "API_KEY_EXPIRED",
+                        "message": "API key has expired.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  },
+                  "API_KEY_REVOKED": {
+                    "summary": "API_KEY_REVOKED",
+                    "value": {
+                      "error": {
+                        "code": "API_KEY_REVOKED",
+                        "message": "API key has been revoked.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "USER_INACTIVE": {
+                    "summary": "USER_INACTIVE",
+                    "value": {
+                      "error": {
+                        "code": "USER_INACTIVE",
+                        "message": "User account is inactive.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "INVALID_BASE64": {
+                    "summary": "INVALID_BASE64",
+                    "value": {
+                      "error": {
+                        "code": "INVALID_BASE64",
+                        "message": "Invalid base64 content.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "INVALID_REQUEST": {
+                    "summary": "INVALID_REQUEST",
+                    "value": {
+                      "error": {
+                        "code": "INVALID_REQUEST",
+                        "message": "Invalid request.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  },
+                  "INVALID_OPTIONS": {
+                    "summary": "INVALID_OPTIONS",
+                    "value": {
+                      "error": {
+                        "code": "INVALID_OPTIONS",
+                        "message": "Invalid conversion options.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  },
+                  "UNSUPPORTED_LANGUAGE": {
+                    "summary": "UNSUPPORTED_LANGUAGE",
+                    "value": {
+                      "error": {
+                        "code": "UNSUPPORTED_LANGUAGE",
+                        "message": "Unsupported language.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  },
+                  "INVALID_FILE": {
+                    "summary": "INVALID_FILE",
+                    "value": {
+                      "error": {
+                        "code": "INVALID_FILE",
+                        "message": "Invalid or corrupted file.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  },
+                  "PDF_ENCRYPTED": {
+                    "summary": "PDF_ENCRYPTED",
+                    "value": {
+                      "error": {
+                        "code": "PDF_ENCRYPTED",
+                        "message": "PDF is encrypted.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "UNSUPPORTED_FORMAT": {
+                    "summary": "UNSUPPORTED_FORMAT",
+                    "value": {
+                      "error": {
+                        "code": "UNSUPPORTED_FORMAT",
+                        "message": "Unsupported file format.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "FILE_TOO_LARGE": {
+                    "summary": "FILE_TOO_LARGE",
+                    "value": {
+                      "error": {
+                        "code": "FILE_TOO_LARGE",
+                        "message": "File exceeds the size limit.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  },
+                  "DOCUMENT_TOO_MANY_PAGES": {
+                    "summary": "DOCUMENT_TOO_MANY_PAGES",
+                    "value": {
+                      "error": {
+                        "code": "DOCUMENT_TOO_MANY_PAGES",
+                        "message": "Document exceeds the page limit.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Content Too Large"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_BUSY": {
+                    "summary": "SERVER_BUSY",
+                    "value": {
+                      "error": {
+                        "code": "SERVER_BUSY",
+                        "message": "Server is busy.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "OCR_TIMEOUT": {
+                    "summary": "OCR_TIMEOUT",
+                    "value": {
+                      "error": {
+                        "code": "OCR_TIMEOUT",
+                        "message": "Conversion timed out.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Gateway Timeout"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "RATE_LIMIT_EXCEEDED": {
+                    "summary": "RATE_LIMIT_EXCEEDED",
+                    "value": {
+                      "error": {
+                        "code": "RATE_LIMIT_EXCEEDED",
+                        "message": "Rate limit exceeded.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "USAGE_LIMIT_EXCEEDED": {
+                    "summary": "USAGE_LIMIT_EXCEEDED",
+                    "value": {
+                      "error": {
+                        "code": "USAGE_LIMIT_EXCEEDED",
+                        "message": "Monthly usage limit exceeded.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Payment Required"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "CONVERSION_FAILED": {
+                    "summary": "CONVERSION_FAILED",
+                    "value": {
+                      "error": {
+                        "code": "CONVERSION_FAILED",
+                        "message": "Conversion failed.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  },
+                  "INTERNAL_ERROR": {
+                    "summary": "INTERNAL_ERROR",
+                    "value": {
+                      "error": {
+                        "code": "INTERNAL_ERROR",
+                        "message": "Internal server error.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "options": {
+                    "type": "string",
+                    "description": "ConvertOptions as a JSON string"
+                  }
+                }
+              },
+              "example": {
+                "file": "(binary DOCX/PDF/image)",
+                "options": "{\"language\": \"fr\"}"
+              }
+            },
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "object",
+                    "required": [
+                      "content"
+                    ],
+                    "properties": {
+                      "content": {
+                        "type": "string",
+                        "description": "strict base64"
+                      },
+                      "filename": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "options": {
+                    "type": "object",
+                    "additionalProperties": true
+                  }
+                }
+              },
+              "example": {
+                "file": {
+                  "content": "<base64 of report.docx>",
+                  "filename": "report.docx"
+                },
+                "options": {
+                  "language": "fr",
+                  "images": "reference"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/usage": {
+      "get": {
+        "tags": [
+          "usage"
+        ],
+        "summary": "Get Usage",
+        "operationId": "getUsage",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "API_KEY_MISSING": {
+                    "summary": "API_KEY_MISSING",
+                    "value": {
+                      "error": {
+                        "code": "API_KEY_MISSING",
+                        "message": "Missing API key.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  },
+                  "API_KEY_INVALID": {
+                    "summary": "API_KEY_INVALID",
+                    "value": {
+                      "error": {
+                        "code": "API_KEY_INVALID",
+                        "message": "Invalid API key.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  },
+                  "API_KEY_EXPIRED": {
+                    "summary": "API_KEY_EXPIRED",
+                    "value": {
+                      "error": {
+                        "code": "API_KEY_EXPIRED",
+                        "message": "API key has expired.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  },
+                  "API_KEY_REVOKED": {
+                    "summary": "API_KEY_REVOKED",
+                    "value": {
+                      "error": {
+                        "code": "API_KEY_REVOKED",
+                        "message": "API key has been revoked.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "USER_INACTIVE": {
+                    "summary": "USER_INACTIVE",
+                    "value": {
+                      "error": {
+                        "code": "USER_INACTIVE",
+                        "message": "User account is inactive.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "INVALID_REQUEST": {
+                    "summary": "INVALID_REQUEST",
+                    "value": {
+                      "error": {
+                        "code": "INVALID_REQUEST",
+                        "message": "Invalid request.",
+                        "request_id": "req_0123456789abcdef"
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AssetInfo": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "format": {
+            "type": "string",
+            "title": "Format"
+          },
+          "encoding": {
+            "type": "string",
+            "const": "base64",
+            "title": "Encoding",
+            "default": "base64"
+          },
+          "data": {
+            "type": "string",
+            "title": "Data"
+          },
+          "page_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Number"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "format",
+          "data"
+        ],
+        "title": "AssetInfo"
+      },
+      "CapabilitiesResponse": {
+        "properties": {
+          "formats": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Formats"
+          },
+          "image_formats": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Image Formats"
+          },
+          "languages": {
+            "items": {
+              "$ref": "#/components/schemas/LanguageInfo"
+            },
+            "type": "array",
+            "title": "Languages"
+          },
+          "default_language": {
+            "type": "string",
+            "title": "Default Language"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/LimitsInfo"
+          },
+          "ocr": {
+            "$ref": "#/components/schemas/OcrFeatures"
+          }
+        },
+        "type": "object",
+        "required": [
+          "formats",
+          "image_formats",
+          "languages",
+          "default_language",
+          "limits",
+          "ocr"
+        ],
+        "title": "CapabilitiesResponse"
+      },
+      "ConvertResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "status": {
+            "type": "string",
+            "const": "completed",
+            "title": "Status",
+            "default": "completed"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "document": {
+            "$ref": "#/components/schemas/DocumentInfo"
+          },
+          "markdown": {
+            "type": "string",
+            "title": "Markdown"
+          },
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/PageInfoSchema"
+            },
+            "type": "array",
+            "title": "Pages"
+          },
+          "assets": {
+            "items": {
+              "$ref": "#/components/schemas/AssetInfo"
+            },
+            "type": "array",
+            "title": "Assets"
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/WarningInfo"
+            },
+            "type": "array",
+            "title": "Warnings"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/UsageInfo"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "created_at",
+          "document",
+          "markdown",
+          "usage"
+        ],
+        "title": "ConvertResponse"
+      },
+      "DayUsage": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "title": "Date"
+          },
+          "requests": {
+            "type": "integer",
+            "title": "Requests"
+          },
+          "credits": {
+            "type": "integer",
+            "title": "Credits"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "requests",
+          "credits"
+        ],
+        "title": "DayUsage"
+      },
+      "DocumentInfo": {
+        "properties": {
+          "filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filename"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "docx",
+              "pdf",
+              "image"
+            ],
+            "title": "Format"
+          },
+          "page_count": {
+            "type": "integer",
+            "title": "Page Count"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          }
+        },
+        "type": "object",
+        "required": [
+          "filename",
+          "format",
+          "page_count",
+          "language"
+        ],
+        "title": "DocumentInfo"
+      },
+      "ErrorDetail": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "request_id": {
+            "type": "string",
+            "title": "Request Id"
+          },
+          "details": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Details"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "request_id"
+        ],
+        "title": "ErrorDetail"
+      },
+      "ErrorResponse": {
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ErrorDetail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "title": "ErrorResponse"
+      },
+      "HealthResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "ok",
+            "title": "Status",
+            "default": "ok"
+          }
+        },
+        "type": "object",
+        "title": "HealthResponse"
+      },
+      "KeyCreate": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "examples": [
+              "production"
+            ]
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "KeyCreate"
+      },
+      "KeyCreatedResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "key_prefix": {
+            "type": "string",
+            "title": "Key Prefix"
+          },
+          "is_active": {
+            "type": "boolean",
+            "title": "Is Active"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "description": "Full API key plaintext — shown exactly once, never stored."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "key_prefix",
+          "is_active",
+          "expires_at",
+          "last_used_at",
+          "revoked_at",
+          "created_at",
+          "key"
+        ],
+        "title": "KeyCreatedResponse"
+      },
+      "KeyInfo": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "key_prefix": {
+            "type": "string",
+            "title": "Key Prefix"
+          },
+          "is_active": {
+            "type": "boolean",
+            "title": "Is Active"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "key_prefix",
+          "is_active",
+          "expires_at",
+          "last_used_at",
+          "revoked_at",
+          "created_at"
+        ],
+        "title": "KeyInfo"
+      },
+      "LanguageInfo": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "det_model": {
+            "type": "string",
+            "title": "Det Model"
+          },
+          "rec_model": {
+            "type": "string",
+            "title": "Rec Model"
+          },
+          "shared_group": {
+            "type": "string",
+            "title": "Shared Group"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "det_model",
+          "rec_model",
+          "shared_group"
+        ],
+        "title": "LanguageInfo"
+      },
+      "LimitsInfo": {
+        "properties": {
+          "max_upload_size_mb": {
+            "type": "integer",
+            "title": "Max Upload Size Mb"
+          },
+          "max_pages_native": {
+            "type": "integer",
+            "title": "Max Pages Native"
+          },
+          "max_pages_ocr": {
+            "type": "integer",
+            "title": "Max Pages Ocr"
+          },
+          "convert_timeout_seconds": {
+            "type": "integer",
+            "title": "Convert Timeout Seconds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "max_upload_size_mb",
+          "max_pages_native",
+          "max_pages_ocr",
+          "convert_timeout_seconds"
+        ],
+        "title": "LimitsInfo"
+      },
+      "MeResponse": {
+        "properties": {
+          "user": {
+            "$ref": "#/components/schemas/UserResponse"
+          },
+          "key": {
+            "$ref": "#/components/schemas/KeyInfo"
+          },
+          "quota": {
+            "$ref": "#/components/schemas/QuotaStatus"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user",
+          "key",
+          "quota"
+        ],
+        "title": "MeResponse"
+      },
+      "MonthUsage": {
+        "properties": {
+          "month": {
+            "type": "string",
+            "title": "Month",
+            "description": "UTC month, YYYY-MM"
+          },
+          "credits_used": {
+            "type": "integer",
+            "title": "Credits Used"
+          },
+          "monthly_credit_limit": {
+            "type": "integer",
+            "title": "Monthly Credit Limit",
+            "description": "0 = unlimited"
+          },
+          "credits_remaining": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credits Remaining",
+            "description": "None when unlimited"
+          }
+        },
+        "type": "object",
+        "required": [
+          "month",
+          "credits_used",
+          "monthly_credit_limit",
+          "credits_remaining"
+        ],
+        "title": "MonthUsage"
+      },
+      "OcrFeatures": {
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "title": "Available",
+            "description": "False when this server runs without OCR"
+          },
+          "engine": {
+            "type": "string",
+            "title": "Engine"
+          },
+          "device": {
+            "type": "string",
+            "title": "Device"
+          },
+          "tables": {
+            "type": "boolean",
+            "title": "Tables"
+          },
+          "formula": {
+            "type": "boolean",
+            "title": "Formula"
+          },
+          "orientation": {
+            "type": "boolean",
+            "title": "Orientation"
+          },
+          "unwarping": {
+            "type": "boolean",
+            "title": "Unwarping"
+          }
+        },
+        "type": "object",
+        "required": [
+          "available",
+          "engine",
+          "device",
+          "tables",
+          "formula",
+          "orientation",
+          "unwarping"
+        ],
+        "title": "OcrFeatures"
+      },
+      "PageInfoSchema": {
+        "properties": {
+          "page_number": {
+            "type": "integer",
+            "title": "Page Number"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "text",
+              "ocr"
+            ],
+            "title": "Method"
+          },
+          "width": {
+            "type": "integer",
+            "title": "Width"
+          },
+          "height": {
+            "type": "integer",
+            "title": "Height"
+          },
+          "mean_confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Confidence"
+          }
+        },
+        "type": "object",
+        "required": [
+          "page_number",
+          "method",
+          "width",
+          "height"
+        ],
+        "title": "PageInfoSchema"
+      },
+      "QuotaStatus": {
+        "properties": {
+          "monthly_credit_limit": {
+            "type": "integer",
+            "title": "Monthly Credit Limit",
+            "description": "0 = unlimited"
+          },
+          "credits_used_this_month": {
+            "type": "integer",
+            "title": "Credits Used This Month"
+          },
+          "credits_remaining": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credits Remaining",
+            "description": "None when unlimited"
+          }
+        },
+        "type": "object",
+        "required": [
+          "monthly_credit_limit",
+          "credits_used_this_month",
+          "credits_remaining"
+        ],
+        "title": "QuotaStatus"
+      },
+      "ReadyResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "not_ready"
+            ],
+            "title": "Status"
+          },
+          "checks": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Checks"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "checks"
+        ],
+        "title": "ReadyResponse"
+      },
+      "RecentRequests": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/UsageRecordInfo"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "RecentRequests"
+      },
+      "RegistrationResponse": {
+        "properties": {
+          "user": {
+            "$ref": "#/components/schemas/UserResponse"
+          },
+          "api_key": {
+            "$ref": "#/components/schemas/KeyCreatedResponse"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user",
+          "api_key"
+        ],
+        "title": "RegistrationResponse"
+      },
+      "UsageInfo": {
+        "properties": {
+          "native_pages": {
+            "type": "integer",
+            "title": "Native Pages"
+          },
+          "ocr_pages": {
+            "type": "integer",
+            "title": "Ocr Pages"
+          },
+          "credits": {
+            "type": "integer",
+            "title": "Credits"
+          },
+          "processing_time_ms": {
+            "type": "integer",
+            "title": "Processing Time Ms"
+          }
+        },
+        "type": "object",
+        "required": [
+          "native_pages",
+          "ocr_pages",
+          "credits",
+          "processing_time_ms"
+        ],
+        "title": "UsageInfo"
+      },
+      "UsageRecordInfo": {
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "title": "Request Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "input_format": {
+            "type": "string",
+            "title": "Input Format"
+          },
+          "bytes_in": {
+            "type": "integer",
+            "title": "Bytes In"
+          },
+          "page_count": {
+            "type": "integer",
+            "title": "Page Count"
+          },
+          "native_pages": {
+            "type": "integer",
+            "title": "Native Pages"
+          },
+          "ocr_pages": {
+            "type": "integer",
+            "title": "Ocr Pages"
+          },
+          "credits": {
+            "type": "integer",
+            "title": "Credits"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "processing_time_ms": {
+            "type": "integer",
+            "title": "Processing Time Ms"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "request_id",
+          "status",
+          "error_code",
+          "input_format",
+          "bytes_in",
+          "page_count",
+          "native_pages",
+          "ocr_pages",
+          "credits",
+          "language",
+          "processing_time_ms",
+          "created_at"
+        ],
+        "title": "UsageRecordInfo"
+      },
+      "UsageResponse": {
+        "properties": {
+          "totals": {
+            "$ref": "#/components/schemas/UsageTotals"
+          },
+          "month": {
+            "$ref": "#/components/schemas/MonthUsage"
+          },
+          "per_day": {
+            "items": {
+              "$ref": "#/components/schemas/DayUsage"
+            },
+            "type": "array",
+            "title": "Per Day"
+          },
+          "recent_requests": {
+            "$ref": "#/components/schemas/RecentRequests"
+          }
+        },
+        "type": "object",
+        "required": [
+          "totals",
+          "month",
+          "per_day",
+          "recent_requests"
+        ],
+        "title": "UsageResponse"
+      },
+      "UsageTotals": {
+        "properties": {
+          "requests": {
+            "type": "integer",
+            "title": "Requests"
+          },
+          "completed": {
+            "type": "integer",
+            "title": "Completed"
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed"
+          },
+          "credits": {
+            "type": "integer",
+            "title": "Credits"
+          },
+          "native_pages": {
+            "type": "integer",
+            "title": "Native Pages"
+          },
+          "ocr_pages": {
+            "type": "integer",
+            "title": "Ocr Pages"
+          },
+          "bytes_in": {
+            "type": "integer",
+            "title": "Bytes In"
+          }
+        },
+        "type": "object",
+        "required": [
+          "requests",
+          "completed",
+          "failed",
+          "credits",
+          "native_pages",
+          "ocr_pages",
+          "bytes_in"
+        ],
+        "title": "UsageTotals"
+      },
+      "UserCreate": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 320,
+            "minLength": 3,
+            "title": "Email",
+            "examples": [
+              "dev@example.com"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "email"
+        ],
+        "title": "UserCreate"
+      },
+      "UserResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "is_active": {
+            "type": "boolean",
+            "title": "Is Active"
+          },
+          "monthly_credit_limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monthly Credit Limit"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "email",
+          "is_active",
+          "monthly_credit_limit",
+          "created_at"
+        ],
+        "title": "UserResponse"
+      },
+      "WarningInfo": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "page_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Number"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "WarningInfo"
+      }
+    }
+  }
+}

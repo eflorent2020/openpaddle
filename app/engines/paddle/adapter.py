@@ -242,12 +242,12 @@ def _plain_text(html: str) -> str:
 _RunItem = tuple[layout.Marker, float, str, float | None]
 
 
-def _list_items(content: str, x0: float, confidence: float | None) -> list[_RunItem]:
+def _list_items(block_lines: list[str], x0: float, confidence: float | None) -> list[_RunItem]:
     """A text block whose first line carries a list marker -> one item per marked line.
 
-    PP-StructureV3 often returns a whole list as one block ("• a\n• b"); lines without a
-    marker continue the previous item (wrapped item text)."""
-    lines = [ln.strip() for ln in content.split("\n") if ln.strip()]
+    PP-StructureV3 often returns a whole list as one block; lines without a marker continue
+    the previous item (wrapped item text)."""
+    lines = [ln.strip() for ln in block_lines if ln.strip()]
     if not lines or layout.list_marker(lines[0]) is None:
         return []
     items: list[_RunItem] = []
@@ -257,8 +257,67 @@ def _list_items(content: str, x0: float, confidence: float | None) -> list[_RunI
             items.append((marker, x0, line, confidence))
         else:
             m, x, text, conf = items[-1]
-            items[-1] = (m, x, f"{text} {line}", conf)
+            items[-1] = (m, x, join_ocr_lines([text, line]), conf)
     return items
+
+
+def _no_space_script(ch: str) -> bool:
+    """CJK scripts and punctuation: wrapped lines join with no separator (Paddle's own join
+    is right there)."""
+    code = ord(ch)
+    return (
+        0x2E80 <= code <= 0x9FFF  # CJK radicals, punctuation, kana, Han
+        or 0xAC00 <= code <= 0xD7AF  # Hangul syllables
+        or 0xF900 <= code <= 0xFAFF  # CJK compatibility ideographs
+        or 0xFF00 <= code <= 0xFFEF  # full-width forms
+        or code >= 0x20000  # Han extensions
+    )
+
+
+_HYPHENS = "-\u00ad\u2010"
+
+
+def join_ocr_lines(lines: list[str]) -> str:
+    """Join recognized lines of one block: a space at each wrap (PP-StructureV3 joins them
+    with nothing, gluing words: "progressé" + "de" -> "progresséde"), no separator inside
+    CJK text, and the PDF path's de-hyphenation (hyphen before a lowercase start)."""
+    out = ""
+    for raw in lines:
+        line = raw.strip()
+        if not line:
+            continue
+        if not out:
+            out = line
+        elif out[-1] in _HYPHENS and line[0].islower():
+            out = out[:-1] + line
+        elif _no_space_script(out[-1]) or _no_space_script(line[0]):
+            out += line
+        else:
+            out += " " + line
+    return out
+
+
+def _block_lines(
+    content: str,
+    bbox: tuple[float, float, float, float],
+    ocr_boxes: list[list[float]],
+    ocr_texts: list[str],
+) -> list[str] | None:
+    """The block's recognized lines (in Paddle's line order) when they reproduce the block
+    content exactly up to whitespace — the only case where re-joining is safe; else None
+    (the block content is then kept as Paddle produced it)."""
+    inside = [
+        text
+        for box, text in zip(ocr_boxes, ocr_texts, strict=False)
+        if text.strip() and _center_inside(box, bbox)
+    ]
+    if len(inside) < 2:
+        return None
+
+    def squash(value: str) -> str:
+        return "".join(value.split())
+
+    return inside if squash("".join(inside)) == squash(content) else None
 
 
 def adapt_page(
@@ -271,6 +330,8 @@ def adapt_page(
     """Map one PP-StructureV3 page result to IR blocks (list order = reading order)."""
     root = _as_plain(res)
     lines, scores = _lines_scores(root)
+    ocr = _or_none(root.get("overall_ocr_res"), {})
+    ocr_texts = [str(t) for t in _py(_or_none(ocr.get("rec_texts"), []))]
     mean_confidence = sum(scores) / len(scores) if scores else None
     blocks: list[ir.Block] = []
     assets: list[ir.Asset] = []
@@ -335,6 +396,12 @@ def adapt_page(
         label = str(block.get("block_label") or "")
         bbox = _bbox(block)
         content = _text_of(block)
+        block_lines = content.split("\n")
+        if label not in ("table", "formula", "algorithm"):
+            rejoined = _block_lines(content, bbox, lines, ocr_texts)
+            if rejoined is not None:
+                block_lines = rejoined
+                content = join_ocr_lines(rejoined)
         confidence = _block_confidence(bbox, lines, scores)
         meta = ir.BlockMeta(source="ocr", page_number=page_number, confidence=confidence)
 
@@ -355,7 +422,7 @@ def adapt_page(
                 )
             )
         elif label in _TEXT_LABELS:
-            items = _list_items(content, bbox[0], confidence)
+            items = _list_items(block_lines, bbox[0], confidence)
             if items:
                 run.extend(items)
             else:

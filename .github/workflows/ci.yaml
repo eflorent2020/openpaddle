@@ -1,0 +1,107 @@
+name: CI
+
+# Lint, types, tests (fake OCR engine: no paddle, no models) and, on pull requests, a build of
+# the CPU image with a smoke test. build.yaml calls this workflow before publishing images, so a
+# push to main is never tested twice.
+on:
+  pull_request:
+    branches: [main]
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # workflow_call runs inherit the caller's event (push): keep them in their own group
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.13"  # same as the image (python:3.13-slim-trixie)
+  FORCE_COLOR: "1"
+
+jobs:
+  lint:
+    name: Lint and types
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -e ".[dev]"
+
+      - name: Ruff, format, mypy
+        run: make lint
+
+  workflows:
+    name: Workflow lint
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: actionlint (+ shellcheck of run blocks)
+        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7 -color
+
+  tests:
+    name: Tests
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -e ".[dev]"
+
+      # Unit + integration + golden + migrations + OpenAPI drift + SIGTERM; `-m paddle` tests
+      # are excluded by default (paddle.yaml runs them weekly with real models).
+      - name: Pytest with coverage
+        run: make test
+
+      - name: Coverage summary
+        if: always()
+        run: |
+          {
+            echo "### Coverage"
+            .venv/bin/coverage report --format=markdown --skip-covered
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  image:
+    name: Image build and smoke test
+    # On pushes, build.yaml builds (and smoke tests) the image it publishes.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+        with:
+          cleanup: false
+
+      - name: Build the CPU image (not pushed)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: cpu
+          load: true
+          provenance: false
+          tags: ocr-api:ci
+          cache-from: type=gha,scope=cpu
+
+      - name: Smoke test
+        run: scripts/ci_smoke.sh ocr-api:ci

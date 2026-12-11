@@ -54,7 +54,13 @@ def test_total_uncompressed_limit() -> None:
 
 
 def test_path_traversal() -> None:
-    for name in ("../evil.txt", "/abs.txt", "sub/../../evil.txt", "C:\\evil.txt"):
+    for name in (
+        "../evil.txt",
+        "/abs.txt",
+        "sub/../../evil.txt",
+        "C:\\evil.txt",
+        "sub\\..\\evil.txt",
+    ):
         data = make_zip({name: b"x"})
         with pytest.raises(AppError, match="Unsafe archive entry"):
             check_zip_safety(data)

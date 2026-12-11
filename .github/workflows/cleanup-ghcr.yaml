@@ -1,0 +1,42 @@
+name: Cleanup old GHCR images
+
+# Images are ~2 GB (CPU) / ~8 GB (GPU): keep the registry bounded. Release tags stay reachable
+# as long as they are among the kept versions; bump min-versions-to-keep before that matters.
+on:
+  schedule:
+    - cron: "0 3 * * 1"  # Mondays 03:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cleanup:
+    name: Delete untagged and old versions
+    runs-on: ubuntu-26.04
+    permissions:
+      packages: write
+    steps:
+      - name: Package name
+        id: pkg
+        env:
+          REPO_NAME: ${{ github.event.repository.name }}
+        run: echo "name=${REPO_NAME,,}" >> "$GITHUB_OUTPUT"
+
+      - name: Delete untagged versions
+        uses: actions/delete-package-versions@v5
+        with:
+          package-name: ${{ steps.pkg.outputs.name }}
+          package-type: container
+          delete-only-untagged-versions: true
+          min-versions-to-keep: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Keep only the last 20 tagged versions
+        uses: actions/delete-package-versions@v5
+        with:
+          package-name: ${{ steps.pkg.outputs.name }}
+          package-type: container
+          delete-only-untagged-versions: false
+          min-versions-to-keep: 20
+          token: ${{ secrets.GITHUB_TOKEN }}

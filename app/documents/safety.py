@@ -52,8 +52,8 @@ def check_zip_safety(data: bytes, limits: ZipLimits | None = None) -> None:
         raise AppError("INVALID_FILE", "Archive has too many entries.")
     total = 0
     for info in infos:
-        name = info.filename
-        if name.startswith(("/", "\\")) or ".." in name.split("/") or ":" in name.split("/")[0]:
+        name = info.filename.replace("\\", "/")  # normalize before traversal checks
+        if name.startswith("/") or ".." in name.split("/") or ":" in name.split("/")[0]:
             raise AppError("INVALID_FILE", "Unsafe archive entry name.")
         total += info.file_size
         if total > lim.max_total_uncompressed_bytes:

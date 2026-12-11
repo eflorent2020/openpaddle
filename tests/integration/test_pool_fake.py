@@ -277,6 +277,23 @@ def test_startup_error_backs_off_instead_of_spinning() -> None:
         pool.close()
 
 
+def test_recovery_after_failed_startup_is_immediately_ok(tmp_path: object) -> None:
+    import multiprocessing as mp
+
+    # first 3 spawns report a start-up error (models missing), the 4th is healthy
+    counter = mp.get_context("spawn").Value("i", 0)
+    pool = make_pool(
+        FakeSpec(startup_error="missing", fail_startups=3, shared_counter=counter),
+        startup_timeout_seconds=1.0,
+    )
+    try:
+        assert pool.state() == "unhealthy"
+        assert wait_for(lambda: pool.state() == "ok", timeout=10.0)  # not after a 60 s window
+        assert "simulé" in run_one(pool)
+    finally:
+        pool.close()
+
+
 def test_slow_initial_load_recovers_after_startup_timeout() -> None:
     pool = make_pool(FakeSpec(startup_delay=1.0), startup_timeout_seconds=0.3)
     try:

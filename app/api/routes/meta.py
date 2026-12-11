@@ -11,7 +11,15 @@ from fastapi import APIRouter, Request
 from sqlalchemy import text
 from starlette.responses import JSONResponse
 
+from app.core.config import Settings
 from app.core.logging import get_logger
+from app.engines.paddle import languages
+from app.schemas.capabilities import (
+    CapabilitiesResponse,
+    LanguageInfo,
+    LimitsInfo,
+    OcrFeatures,
+)
 from app.schemas.common import HealthResponse, ReadyResponse
 
 logger = get_logger(__name__)
@@ -54,3 +62,51 @@ def readyz(request: Request) -> JSONResponse:
     }
     body = ReadyResponse(status="ready" if ready else "not_ready", checks=checks)
     return JSONResponse(status_code=200 if ready else 503, content=body.model_dump(mode="json"))
+
+
+@router.get(
+    "/v1/capabilities",
+    operation_id="getCapabilities",
+    response_model=CapabilitiesResponse,
+    tags=["meta"],
+)
+def get_capabilities(request: Request) -> CapabilitiesResponse:
+    settings: Settings = request.app.state.settings
+    ocr_available = settings.ocr_engine != "none"
+    infos: list[LanguageInfo] = []
+    for code in settings.ocr_languages if ocr_available else []:
+        try:
+            info = languages.model_info(code)
+        except ValueError:
+            continue
+        infos.append(
+            LanguageInfo(
+                code=code,
+                det_model=info["det"],
+                rec_model=info["rec"],
+                shared_group=info["shared"],
+                note=info["note"],
+            )
+        )
+    return CapabilitiesResponse(
+        # images are OCR-only inputs
+        formats=["docx", "pdf", "image"] if ocr_available else ["docx", "pdf"],
+        image_formats=["jpeg", "png", "bmp", "tiff", "webp"] if ocr_available else [],
+        languages=infos,
+        default_language=settings.ocr_default_language,
+        limits=LimitsInfo(
+            max_upload_size_mb=settings.max_upload_size_mb,
+            max_pages_native=settings.max_pages_native,
+            max_pages_ocr=settings.max_pages_ocr,
+            convert_timeout_seconds=settings.convert_timeout_seconds,
+        ),
+        ocr=OcrFeatures(
+            available=ocr_available,
+            engine=settings.ocr_engine,
+            device=settings.ocr_device,
+            tables=settings.ocr_enable_tables,
+            formula=settings.ocr_enable_formula,
+            orientation=settings.ocr_enable_orientation,
+            unwarping=settings.ocr_enable_unwarping,
+        ),
+    )

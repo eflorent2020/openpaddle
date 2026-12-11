@@ -374,3 +374,64 @@ def test_preprocessed_png_used_only_when_preprocessing_ran() -> None:
     with Image.open(io.BytesIO(png)) as image:
         assert image.size == (20, 10)
         assert image.getpixel((0, 0)) == (0, 0, 255)  # BGR -> RGB
+
+
+def test_wrapped_lines_rejoined_with_a_space() -> None:
+    """PP-StructureV3 glues wrapped lines ("progresséde"); the adapter restores the space
+    from the block's own recognized lines (Phase 8 gate finding)."""
+    result = adapt_page(load(FR_JSON), None, 1, 200, formula_enabled=False)
+    text = " ".join(n.text for b in result.blocks if isinstance(b, ir.Paragraph) for n in b.inlines)
+    assert "progressé de 12,4" in text and "progresséde" not in text
+
+
+@pytest.mark.parametrize(
+    ("lines", "joined"),
+    [
+        (["le chiffre a progressé", "de 12,4 %"], "le chiffre a progressé de 12,4 %"),
+        (["nous dévelop-", "pons"], "nous développons"),
+        (["Rapport 2026-", "Annexe"], "Rapport 2026- Annexe"),
+        (["日本語の", "テキスト"], "日本語のテキスト"),
+        (["中文", "text"], "中文text"),
+        (["", " seul "], "seul"),
+    ],
+)
+def test_join_ocr_lines(lines: list[str], joined: str) -> None:
+    from app.engines.paddle.adapter import join_ocr_lines
+
+    assert join_ocr_lines(lines) == joined
+
+
+def test_rejoin_only_when_lines_reproduce_the_content() -> None:
+    res = {
+        "parsing_res_list": [
+            {"block_label": "text", "block_content": "abcdef", "block_bbox": [0, 0, 100, 40]},
+            {"block_label": "text", "block_content": "autre chose", "block_bbox": [0, 50, 100, 90]},
+        ],
+        "overall_ocr_res": {
+            "rec_boxes": [[0, 0, 100, 10], [0, 20, 100, 30], [0, 55, 100, 65], [0, 75, 100, 85]],
+            "rec_scores": [0.9, 0.9, 0.9, 0.9],
+            "rec_texts": ["abc", "def", "sans", "rapport"],
+        },
+    }
+    result = adapt_page(res, None, 1, 200, formula_enabled=False)
+    texts = [b.inlines[0].text for b in result.blocks if isinstance(b, ir.Paragraph)]
+    assert texts == ["abc def", "autre chose"]  # second block: lines don't match -> kept
+
+
+def test_list_block_split_on_recognized_lines() -> None:
+    res = {
+        "parsing_res_list": [
+            {
+                "block_label": "text",
+                "block_content": "• premier• second",
+                "block_bbox": [0, 0, 200, 40],
+            }
+        ],
+        "overall_ocr_res": {
+            "rec_boxes": [[0, 0, 200, 10], [0, 20, 200, 30]],
+            "rec_scores": [0.9, 0.9],
+            "rec_texts": ["• premier", "• second"],
+        },
+    }
+    result = adapt_page(res, None, 1, 200, formula_enabled=False)
+    assert isinstance(result.blocks[0], ir.ListBlock) and len(result.blocks[0].items) == 2

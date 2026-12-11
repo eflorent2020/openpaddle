@@ -202,3 +202,14 @@ def test_consistency_warning_logged_at_startup(caplog: pytest.LogCaptureFixture)
     finally:
         app_logger.removeHandler(caplog.handler)
     assert any(r.getMessage() == "config_warning" for r in caplog.records)
+
+
+def test_env_example_has_no_inline_comment_after_empty_value() -> None:
+    """Docker Compose reads `KEY=   # note` as the value "# note": an unset API_KEY_PEPPER
+    would silently become the comment text (long enough to pass validation)."""
+    import re
+    from pathlib import Path
+
+    text = (Path(__file__).resolve().parents[2] / ".env.example").read_text(encoding="utf-8")
+    offenders = [ln for ln in text.splitlines() if re.match(r"^[A-Z_]+=\s+#", ln)]
+    assert offenders == []

@@ -22,12 +22,13 @@ from starlette.middleware.cors import CORSMiddleware
 
 from app.api.errors import register_error_handlers
 from app.api.middleware import RequestIDMiddleware
-from app.api.routes import meta
+from app.api.routes import convert, keys, meta, usage, users
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging, get_logger
 from app.db.session import create_db_engine, create_session_factory
 from app.engines.pool import OcrWorkerPool, PoolConfig
 from app.services.conversion_service import ConversionService
+from app.services.rate_limit import InMemoryRateLimiter
 
 logger = get_logger(__name__)
 
@@ -60,6 +61,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             threading.Thread(target=pool.start, name="ocr-pool-start", daemon=True).start()
         app.state.ocr_pool = pool
         app.state.conversion_service = ConversionService(pool, resolved)
+        # In-memory fixed-window limiter: correct ONLY with uvicorn --workers 1
+        # (PROMPT §7); behind the RateLimiter protocol so Redis can replace it.
+        app.state.rate_limiter = (
+            InMemoryRateLimiter(
+                resolved.rate_limit_requests, float(resolved.rate_limit_window_seconds)
+            )
+            if resolved.rate_limit_enabled
+            else None
+        )
         logger.info(
             "startup_complete",
             extra={"app_env": resolved.app_env, "ocr_engine": resolved.ocr_engine},
@@ -89,6 +99,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             allow_headers=["*"],
             expose_headers=CORS_EXPOSE_HEADERS,
         )
+    app.state.settings = resolved  # also set before startup (tests, tooling)
     register_error_handlers(app)
     app.include_router(meta.router)
+    app.include_router(users.router)
+    app.include_router(keys.router)
+    app.include_router(convert.router)
+    app.include_router(usage.router)
     return app

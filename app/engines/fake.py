@@ -27,6 +27,7 @@ class FakeSpec:
     error_on_job: int | None = None
     result_text: str = "Texte OCR simulé."
     startup_error: str | None = None  # report a start-up failure instead of ready
+    fail_startups: int | None = None  # with shared_counter: only the first N starts fail
     recycle_on_job: int | None = None  # ask the supervisor for a recycle on this job
     shared_counter: object = None  # multiprocessing.Value: counter survives respawns
 
@@ -46,8 +47,15 @@ def fake_worker_main(conn: object, spec: FakeSpec) -> None:
     if spec.startup_delay:
         time.sleep(spec.startup_delay)
     if spec.startup_error is not None:
-        conn.send(("startup_error", spec.startup_error))  # type: ignore[attr-defined]
-        return
+        failing = True
+        if spec.fail_startups is not None and spec.shared_counter is not None:
+            counter_obj = spec.shared_counter
+            with counter_obj.get_lock():  # type: ignore[attr-defined]
+                counter_obj.value += 1  # type: ignore[attr-defined]
+                failing = counter_obj.value <= spec.fail_startups  # type: ignore[attr-defined]
+        if failing:
+            conn.send(("startup_error", spec.startup_error))  # type: ignore[attr-defined]
+            return
     conn.send(("ready",))  # type: ignore[attr-defined]
     counter = 0
     while True:

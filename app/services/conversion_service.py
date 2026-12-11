@@ -8,12 +8,18 @@ Time budget (ARCHITECTURE §6.2): native extraction checks the request deadline
 (CONVERT_TIMEOUT_SECONDS from request start) between pages; the OCR part is bounded by
 the lease deadline (same value, restarted at lease grant so queue wait never burns OCR
 budget), which the pool enforces by killing the leased worker.
+
+Concurrency: CPU-bound native work (extraction, rasterizing, image decoding, rendering)
+takes one of NATIVE_MAX_CONCURRENCY slots; waiting for a lease and OCR itself never hold
+one, so OCR traffic cannot starve DOCX/text-PDF requests (and vice versa).
 """
 
 from __future__ import annotations
 
+import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 
 from app.core.config import Settings
@@ -43,6 +49,11 @@ MIN_OCR_IMAGE_SIDE = 48
 MIN_OCR_IMAGE_PIXELS = 20_000
 
 
+# Quota pre-check hook (PROMPT §7): called with (native_pages, ocr_pages) estimates
+# after classification/parsing, BEFORE any OCR lease; raises USAGE_LIMIT_EXCEEDED.
+QuotaCheck = Callable[[int, int], None]
+
+
 @dataclass
 class ConversionResult:
     markdown: str
@@ -63,6 +74,11 @@ class ConversionService:
         """`engine` None = OCR disabled (OCR_ENGINE=none): native-only service."""
         self._engine = engine
         self._settings = settings
+        self._native_slots = threading.BoundedSemaphore(settings.native_max_concurrency)
+
+    def _native(self) -> AbstractContextManager[bool]:
+        """One native-work slot (blocking; callers run in worker threads)."""
+        return self._native_slots
 
     # ---- option validation ----
     def _language(self, options: ConvertOptions) -> str:
@@ -115,7 +131,10 @@ class ConversionService:
 
     # ---- main entry ----
     def convert(
-        self, document: InputDocument, options: ConvertOptions | None = None
+        self,
+        document: InputDocument,
+        options: ConvertOptions | None = None,
+        quota_check: QuotaCheck | None = None,
     ) -> ConversionResult:
         opts = options if options is not None else ConvertOptions()
         started = time.monotonic()
@@ -125,11 +144,11 @@ class ConversionService:
         fmt = detect_format(document.data)
 
         if fmt == "docx":
-            result = self._convert_docx(document, opts, language)
+            result = self._convert_docx(document, opts, language, quota_check)
         elif fmt == "pdf":
-            result = self._convert_pdf(document, opts, language, deadline)
+            result = self._convert_pdf(document, opts, language, deadline, quota_check)
         else:
-            result = self._convert_image(document, opts, language)
+            result = self._convert_image(document, opts, language, quota_check)
 
         result.processing_time_ms = int((time.monotonic() - started) * 1000)
         return result
@@ -162,24 +181,31 @@ class ConversionService:
         return candidates
 
     def _convert_docx(
-        self, document: InputDocument, opts: ConvertOptions, language: str
+        self,
+        document: InputDocument,
+        opts: ConvertOptions,
+        language: str,
+        quota_check: QuotaCheck | None = None,
     ) -> ConversionResult:
         s = self._settings
-        doc = extract_docx(
-            document.data,
-            filename=document.declared_name,
-            options=DocxExtractOptions(
-                zip_limits=ZipLimits(
-                    max_entries=s.zip_max_entries,
-                    max_total_uncompressed_bytes=s.zip_max_total_uncompressed_mb * 1024 * 1024,
-                    max_compression_ratio=s.zip_max_compression_ratio,
+        with self._native():
+            doc = extract_docx(
+                document.data,
+                filename=document.declared_name,
+                options=DocxExtractOptions(
+                    zip_limits=ZipLimits(
+                        max_entries=s.zip_max_entries,
+                        max_total_uncompressed_bytes=s.zip_max_total_uncompressed_mb * 1024 * 1024,
+                        max_compression_ratio=s.zip_max_compression_ratio,
+                    ),
+                    words_per_page=s.docx_words_per_page,
                 ),
-                words_per_page=s.docx_words_per_page,
-            ),
-        )
+            )
         native_pages = doc.metadata.page_count
         ocr_pages = 0
         candidates = self._ocr_candidates(doc) if opts.ocr_embedded_images else []
+        if quota_check is not None:
+            quota_check(native_pages, len(candidates))
         if candidates:
             ocr_pages = len(candidates)
             if ocr_pages > s.max_pages_ocr:
@@ -195,7 +221,8 @@ class ConversionService:
             try:
                 for asset in candidates:
                     try:
-                        prepared = prepare_single(asset.data, s.max_image_pixels)
+                        with self._native():
+                            prepared = prepare_single(asset.data, s.max_image_pixels)
                     except AppError:
                         doc.warnings.append(
                             ir.ConversionWarning(
@@ -219,27 +246,38 @@ class ConversionService:
 
     # ---- PDF ----
     def _convert_pdf(
-        self, document: InputDocument, opts: ConvertOptions, language: str, deadline: float
+        self,
+        document: InputDocument,
+        opts: ConvertOptions,
+        language: str,
+        deadline: float,
+        quota_check: QuotaCheck | None = None,
     ) -> ConversionResult:
         pdf_opts = PdfOptions.from_settings(self._settings, pdf_mode=opts.pdf_mode)
-        extracted = extract_pdf(
-            document.data, filename=document.declared_name, options=pdf_opts, deadline=deadline
-        )
+        with self._native():
+            extracted = extract_pdf(
+                document.data, filename=document.declared_name, options=pdf_opts, deadline=deadline
+            )
         doc = extracted.document
         ocr_numbers = extracted.ocr_pages
         native_pages = len(doc.pages) - len(ocr_numbers)
+        if quota_check is not None:
+            quota_check(native_pages, len(ocr_numbers))
         if ocr_numbers:
             if self._engine is None:
                 self._acquire(len(ocr_numbers))  # raises: OCR disabled
             info_by_number = {info.page_number: info for info in doc.pages}
             # rasterize the first page before taking a worker, so it never idles on it
-            first = rasterize_page(document.data, ocr_numbers[0], pdf_opts)
+            with self._native():
+                first = rasterize_page(document.data, ocr_numbers[0], pdf_opts)
             lease = self._acquire(len(ocr_numbers))
             try:
                 for index, number in enumerate(ocr_numbers):
-                    raster = (
-                        first if index == 0 else rasterize_page(document.data, number, pdf_opts)
-                    )
+                    if index == 0:
+                        raster = first
+                    else:
+                        with self._native():
+                            raster = rasterize_page(document.data, number, pdf_opts)
                     png, _width, _height, dpi = raster
                     if dpi < pdf_opts.raster_dpi:
                         doc.warnings.append(
@@ -267,13 +305,20 @@ class ConversionService:
 
     # ---- images ----
     def _convert_image(
-        self, document: InputDocument, opts: ConvertOptions, language: str
+        self,
+        document: InputDocument,
+        opts: ConvertOptions,
+        language: str,
+        quota_check: QuotaCheck | None = None,
     ) -> ConversionResult:
         s = self._settings
         if self._engine is None:
             self._acquire(1)  # raises: OCR disabled, before any decoding
         # frame count is checked against MAX_PAGES_OCR before any pixel is decoded
-        prepared = prepare_image_pages(document.data, s.max_image_pixels, s.max_pages_ocr)
+        with self._native():
+            prepared = prepare_image_pages(document.data, s.max_image_pixels, s.max_pages_ocr)
+        if quota_check is not None:
+            quota_check(0, len(prepared))
         lease = self._acquire(len(prepared))
         blocks: list[ir.Block] = []
         assets: list[ir.Asset] = []
@@ -325,15 +370,16 @@ class ConversionService:
         language: str,
     ) -> ConversionResult:
         doc.metadata.language = language if ocr_pages else None
-        rendered = render(
-            doc,
-            RenderOptions(
-                images=opts.images,
-                html_allowed=opts.html_allowed,
-                page_markers=opts.page_markers,
-                include_headers_footers=opts.include_headers_footers,
-            ),
-        )
+        with self._native():
+            rendered = render(
+                doc,
+                RenderOptions(
+                    images=opts.images,
+                    html_allowed=opts.html_allowed,
+                    page_markers=opts.page_markers,
+                    include_headers_footers=opts.include_headers_footers,
+                ),
+            )
         assets = doc.assets if opts.images == "reference" else []
         return ConversionResult(
             markdown=rendered.markdown,

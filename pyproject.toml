@@ -57,6 +57,9 @@ ignore = ["E501"]  # line length handled by the formatter
 # Intentional typography in text-processing code (French punctuation, bullet glyphs).
 allowed-confusables = ["’", "‘", "–", "—", "•", "▪", "·", "…", "«", "»", "„", "“", "”"]
 
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.Path", "fastapi.Body", "fastapi.File", "fastapi.Form", "fastapi.Header"]
+
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["B011"]
 
@@ -76,6 +79,7 @@ testpaths = ["tests"]
 addopts = "-m 'not paddle' --strict-markers"
 markers = [
     "paddle: opt-in tests running real PP-StructureV3 (pytest -m paddle; needs models)",
+    "fake_ocr: run the app with a fake-worker OCR pool (default: OCR_ENGINE=none)",
 ]
 
 [tool.coverage.run]
