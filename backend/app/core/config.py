@@ -123,6 +123,9 @@ class Settings(BaseSettings):
     ocr_cpu_threads: int = Field(default=8, ge=1, le=64)
     # model load budget for the initial pool start; /readyz says "loading" meanwhile
     ocr_startup_timeout_seconds: int = Field(default=600, gt=0)
+    # OCR pages (and DOCX embedded images) whose mean line confidence is below this get an
+    # OCR_LOW_CONFIDENCE warning; 0 disables it.
+    ocr_low_confidence_threshold: float = Field(default=0.80, ge=0.0, le=1.0)
 
     # --- concurrency ---
     native_max_concurrency: int = Field(default=4, ge=1)

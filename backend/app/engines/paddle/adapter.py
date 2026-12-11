@@ -165,7 +165,9 @@ def _html_table(html: str, meta: ir.BlockMeta) -> ir.Table | None:
     if not html.strip():
         return None
     # HTMLParser: no external resource loading; libxml2 HTML defaults don't expand entities
-    parser = etree.HTMLParser(no_network=True, recover=True, huge_tree=False)
+    # encoding="utf-8" is required: libxml2's HTML parser assumes ISO-8859-1 for bytes without
+    # a <meta charset>, which turned every accent in OCR tables into mojibake ("é" -> "Ã©")
+    parser = etree.HTMLParser(no_network=True, recover=True, huge_tree=False, encoding="utf-8")
     try:
         root = etree.fromstring(html.encode("utf-8"), parser=parser)
     except etree.LxmlError:
@@ -230,7 +232,8 @@ def _plain_text(html: str) -> str:
     """Text of an unparsable table region (tags dropped, never rendered as HTML)."""
     try:
         root = etree.fromstring(
-            html.encode("utf-8"), parser=etree.HTMLParser(no_network=True, recover=True)
+            html.encode("utf-8"),
+            parser=etree.HTMLParser(no_network=True, recover=True, encoding="utf-8"),
         )
     except etree.LxmlError:
         return ""
@@ -297,6 +300,19 @@ def join_ocr_lines(lines: list[str]) -> str:
     return out
 
 
+def _region_lines(
+    bbox: tuple[float, float, float, float],
+    ocr_boxes: list[list[float]],
+    ocr_texts: list[str],
+) -> list[str]:
+    """Recognized lines whose centre lies in the region, in Paddle's line order."""
+    return [
+        text.strip()
+        for box, text in zip(ocr_boxes, ocr_texts, strict=False)
+        if text.strip() and _center_inside(box, bbox)
+    ]
+
+
 def _block_lines(
     content: str,
     bbox: tuple[float, float, float, float],
@@ -306,11 +322,7 @@ def _block_lines(
     """The block's recognized lines (in Paddle's line order) when they reproduce the block
     content exactly up to whitespace — the only case where re-joining is safe; else None
     (the block content is then kept as Paddle produced it)."""
-    inside = [
-        text
-        for box, text in zip(ocr_boxes, ocr_texts, strict=False)
-        if text.strip() and _center_inside(box, bbox)
-    ]
+    inside = _region_lines(bbox, ocr_boxes, ocr_texts)
     if len(inside) < 2:
         return None
 
@@ -456,12 +468,15 @@ def adapt_page(
             asset = _crop_asset(
                 page_png, bbox, f"img_p{page_number}_{len(assets) + 1:03d}", page_number
             )
-            ocr_text = content or None
+            # text inside a picture region (ID cards, forms, stamps, a footer read as an
+            # image) is not prose: keep one recognized line per line, never one run-on blob
+            region = _region_lines(bbox, lines, ocr_texts)
+            ocr_text = "\n".join(region) if len(region) >= 2 else (content or None)
             if asset is not None:
                 assets.append(asset)
                 blocks.append(ir.Image(meta=meta, asset_id=asset.id, alt="", ocr_text=ocr_text))
             elif ocr_text:
-                blocks.append(ir.Paragraph(meta=meta, inlines=[ir.Text(text=ocr_text)]))
+                blocks.append(ir.Paragraph(meta=meta, inlines=ir.lines_to_inlines(ocr_text)))
         elif label == "formula":
             if formula_enabled and content:
                 blocks.append(ir.Formula(meta=meta, kind="latex", content=content))

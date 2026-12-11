@@ -437,3 +437,83 @@ def test_list_block_split_on_recognized_lines() -> None:
     }
     result = adapt_page(res, None, 1, 200, formula_enabled=False)
     assert isinstance(result.blocks[0], ir.ListBlock) and len(result.blocks[0].items) == 2
+
+
+def test_table_accents_are_not_mojibake() -> None:
+    """libxml2's HTML parser defaults to ISO-8859-1: UTF-8 table HTML must be declared as such
+    (a livret de famille came back as "PrÃ©noms", "Ã‰poux", "nÂ°")."""
+    html = (
+        "<html><body><table><tr><td>Extrait de l'acte de mariage n° 12</td>"
+        "<td>Prénoms : Frédéric</td></tr><tr><td>Époux</td><td>à 14 heures</td></tr>"
+        "</table></body></html>"
+    )
+    result = adapt_page(
+        page({"block_label": "table", "block_content": html, "block_bbox": [0, 0, 50, 50]}),
+        None,
+        1,
+        200,
+        formula_enabled=False,
+    )
+    table = result.blocks[0]
+    assert isinstance(table, ir.Table)
+    texts = [c.blocks[0].inlines[0].text for row in table.rows for c in row]
+    assert texts == [
+        "Extrait de l'acte de mariage n° 12",
+        "Prénoms : Frédéric",
+        "Époux",
+        "à 14 heures",
+    ]
+    assert not any("Ã" in t or "Â" in t for t in texts)
+
+
+def test_unparsable_table_text_keeps_accents() -> None:
+    result = adapt_page(
+        page(
+            {
+                "block_label": "table",
+                "block_content": "<p>Né à Béthune</p>",
+                "block_bbox": [0, 0, 9, 9],
+            }
+        ),
+        None,
+        1,
+        200,
+        formula_enabled=False,
+    )
+    assert result.blocks[0].inlines[0].text == "Né à Béthune"
+
+
+def test_picture_region_keeps_one_line_per_recognized_line() -> None:
+    res = {
+        "parsing_res_list": [
+            {
+                "block_label": "image",
+                "block_content": "SEXEFRA glued",
+                "block_bbox": [0, 0, 400, 200],
+            }
+        ],
+        "overall_ocr_res": {
+            "rec_boxes": [
+                [0, 0, 300, 20],
+                [0, 40, 300, 60],
+                [0, 80, 300, 100],
+                [500, 500, 600, 520],
+            ],
+            "rec_scores": [0.9, 0.9, 0.9, 0.9],
+            "rec_texts": ["SEXE / Sex", "M", "NATIONALITÉ / Nationality", "outside"],
+        },
+    }
+    with_crop = adapt_page(res, EN_PNG.read_bytes(), 1, 200, formula_enabled=False)
+    image = with_crop.blocks[0]
+    assert isinstance(image, ir.Image)
+    assert image.ocr_text == "SEXE / Sex\nM\nNATIONALITÉ / Nationality"  # region lines only
+    no_crop = adapt_page(res, None, 1, 200, formula_enabled=False)
+    para = no_crop.blocks[0]
+    assert isinstance(para, ir.Paragraph)
+    assert [type(n).__name__ for n in para.inlines] == [
+        "Text",
+        "LineBreak",
+        "Text",
+        "LineBreak",
+        "Text",
+    ]

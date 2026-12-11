@@ -191,3 +191,51 @@ def test_page_markers(service: ConversionService) -> None:
 def test_processing_time_reported(service: ConversionService) -> None:
     result = service.convert(InputDocument(build_runs(), "runs.docx"))
     assert result.processing_time_ms >= 0
+
+
+# ---- OCR_LOW_CONFIDENCE (engine-agnostic, emitted by the service)
+
+
+def test_low_confidence_page_is_flagged(settings: Settings) -> None:
+    from app.engines.fake import FakeSpec
+
+    low = ConversionService(FakeOcrEngine(FakeSpec(confidence=0.63)), settings)
+    result = low.convert(InputDocument(tiff_pages(2), "scan.tiff"))
+    flagged = [w for w in result.warnings if w.code == "OCR_LOW_CONFIDENCE"]
+    assert [w.page_number for w in flagged] == [1, 2]
+    assert "0.63" in flagged[0].message and "kept" in flagged[0].message
+    ok = ConversionService(FakeOcrEngine(FakeSpec(confidence=0.95)), settings)
+    assert not any(
+        w.code == "OCR_LOW_CONFIDENCE" for w in ok.convert(InputDocument(tiff_pages(1))).warnings
+    )
+    off = ConversionService(
+        FakeOcrEngine(FakeSpec(confidence=0.1)),
+        settings.model_copy(update={"ocr_low_confidence_threshold": 0.0}),
+    )
+    assert not any(
+        w.code == "OCR_LOW_CONFIDENCE" for w in off.convert(InputDocument(tiff_pages(1))).warnings
+    )
+
+
+def test_low_confidence_embedded_docx_image(settings: Settings) -> None:
+    from app.engines.fake import FakeSpec
+
+    service = ConversionService(FakeOcrEngine(FakeSpec(confidence=0.5)), settings)
+    result = service.convert(
+        InputDocument(build_images_for_ocr(), "img.docx"), ConvertOptions(ocr_embedded_images=True)
+    )
+    flagged = [w for w in result.warnings if w.code == "OCR_LOW_CONFIDENCE"]
+    assert flagged and flagged[0].page_number is None
+    assert flagged[0].message.startswith("An embedded image")
+
+
+def test_embedded_image_text_keeps_picture_lines() -> None:
+    from app.documents import ir
+    from app.services.conversion_service import _blocks_text
+
+    meta = ir.BlockMeta(source="ocr", page_number=1)
+    blocks: list[ir.Block] = [
+        ir.Paragraph(meta=meta, inlines=ir.lines_to_inlines("NOM\nBRICHE")),
+        ir.Image(meta=meta, asset_id="img_p1_001", ocr_text="IDFRA<<<\nBRICHE<<FREDERIC"),
+    ]
+    assert _blocks_text(blocks) == "NOM\nBRICHE\nIDFRA<<<\nBRICHE<<FREDERIC"

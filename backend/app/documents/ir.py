@@ -117,6 +117,18 @@ class Table:
     rows: list[list[Cell]] = field(default_factory=list)
 
 
+def lines_to_inlines(text: str) -> list[Inline]:
+    """Multi-line text (OCR lines of a picture region) -> Text runs joined by hard breaks."""
+    out: list[Inline] = []
+    for line in (ln.strip() for ln in text.split("\n")):
+        if not line:
+            continue
+        if out:
+            out.append(LineBreak())
+        out.append(Text(text=line))
+    return out
+
+
 @dataclass
 class Image:
     meta: BlockMeta

@@ -40,7 +40,7 @@ from app.documents.pdf.classifier import PdfOptions
 from app.documents.pdf.rasterizer import rasterize_page
 from app.documents.pdf.text_extractor import extract_pdf
 from app.documents.safety import ZipLimits
-from app.engines.base import OcrEngine, OcrLease, OcrPageOptions
+from app.engines.base import OcrEngine, OcrLease, OcrPageOptions, OcrPageResult
 from app.engines.paddle import languages
 
 # Embedded DOCX images smaller than this are icons, bullets or logos: not worth an OCR
@@ -120,6 +120,26 @@ class ConversionService:
             use_table_recognition=options.use_table_recognition,
             use_formula_recognition=options.use_formula_recognition,
             text_rec_score_thresh=options.text_rec_score_thresh,
+        )
+
+    def _confidence_warning(
+        self, warnings: list[ir.ConversionWarning], result: OcrPageResult, page: int | None
+    ) -> None:
+        """OCR_LOW_CONFIDENCE when the page's mean line confidence is below the threshold
+        (engine-agnostic; None = no lines = nothing to judge)."""
+        threshold = self._settings.ocr_low_confidence_threshold
+        confidence = result.mean_confidence
+        if confidence is None or confidence >= threshold:
+            return
+        where = f"Page {page}" if page is not None else "An embedded image"
+        warnings.append(
+            ir.ConversionWarning(
+                ir.OCR_LOW_CONFIDENCE,
+                f"{where}: mean OCR confidence {confidence:.2f} (below {threshold:.2f}). "
+                "Uncertain lines are kept (some may be noise from backgrounds or patterns); "
+                "review the text.",
+                page_number=page,
+            )
         )
 
     def _acquire(self, pages: int) -> OcrLease:
@@ -233,6 +253,7 @@ class ConversionService:
                         continue
                     page_opts = self._page_options(opts, language, 1, prepared.dpi)
                     result = lease.run_page(prepared.png, page_opts)
+                    self._confidence_warning(doc.warnings, result, None)
                     text = _blocks_text(result.blocks)
                     if text:
                         for image in images_by_asset.get(asset.id, []):
@@ -289,6 +310,7 @@ class ConversionService:
                         )
                     page_opts = self._page_options(opts, language, number, dpi)
                     result = lease.run_page(png, page_opts)
+                    self._confidence_warning(doc.warnings, result, number)
                     doc.blocks.extend(result.blocks)
                     doc.assets.extend(result.assets)
                     doc.warnings.extend(result.warnings)
@@ -328,6 +350,7 @@ class ConversionService:
             for page in prepared:
                 page_opts = self._page_options(opts, language, page.page_number, page.dpi)
                 result = lease.run_page(page.png, page_opts)
+                self._confidence_warning(warnings, result, page.page_number)
                 blocks.extend(result.blocks)
                 assets.extend(result.assets)
                 warnings.extend(result.warnings)
@@ -414,11 +437,26 @@ def _iter_images(blocks: list[ir.Block]) -> Iterator[ir.Image]:
     return (block for block in _walk(blocks) if isinstance(block, ir.Image))
 
 
+def _inline_text(inlines: list[ir.Inline]) -> str:
+    out: list[str] = []
+    for node in inlines:
+        if isinstance(node, ir.Text):
+            out.append(node.text)
+        elif isinstance(node, ir.LineBreak):
+            out.append("\n")
+        elif isinstance(node, ir.Link):
+            out.append(_inline_text(node.children))
+    return "".join(out)
+
+
 def _blocks_text(blocks: list[ir.Block]) -> str:
+    """Plain text of an OCR result (for an embedded image's ocr_text), line breaks kept."""
     parts: list[str] = []
     for block in blocks:
         if isinstance(block, (ir.Paragraph, ir.Heading)):
-            parts.append("".join(node.text for node in block.inlines if isinstance(node, ir.Text)))
+            parts.append(_inline_text(block.inlines))
+        elif isinstance(block, ir.Image) and block.ocr_text:
+            parts.append(block.ocr_text)
         elif isinstance(block, ir.ListBlock):
             for item in block.items:
                 parts.append(_blocks_text(item.blocks))

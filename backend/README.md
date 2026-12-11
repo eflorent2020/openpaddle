@@ -137,6 +137,7 @@ the process with a readable message. The ones you are most likely to change:
 | `CREDIT_PER_OCR_PAGE` / `CREDIT_PER_NATIVE_PAGE` | 1.0 / 0.1 | credits per request = ceil(sum) |
 | `USAGE_MONTHLY_CREDIT_LIMIT` | 0 (unlimited) | default monthly quota (a per-user override is possible) |
 | `MAX_API_KEYS_PER_USER` | 20 | usable keys per user |
+| `OCR_LOW_CONFIDENCE_THRESHOLD` | 0.80 | OCR pages below this mean confidence get an `OCR_LOW_CONFIDENCE` warning (0 = off) |
 
 ## Docker: CPU and GPU
 
@@ -245,7 +246,7 @@ curl -s -X POST http://localhost:8000/v1/convert -H "Authorization: Bearer $KEY"
 |---|---|---|
 | `language` | server default (`fr`) | OCR language, e.g. `fr`, `en`, `de`, `ja`, `zh`, `ru`. See `GET /v1/capabilities` |
 | `pdf_mode` | `auto` | `auto` (classify each page), `text` (never OCR), `ocr` (OCR every page) |
-| `images` | `reference` | `reference` (assets returned base64, Markdown links `img_001`), `embed` (data URIs inline), `none` |
+| `images` | `reference` | `reference` (assets returned base64, Markdown links `img_001`), `embed` (data URIs inline), `none`. In every mode, text recognized inside a picture (ID card, form, stamp) follows it, one line per line |
 | `ocr_embedded_images` | `false` | OCR images inside DOCX files (icons are skipped). Each image counts as an OCR page |
 | `include_headers_footers` | `false` | keep repeated page headers and footers |
 | `page_markers` | `false` | `<!-- page N -->` markers between PDF pages |
@@ -399,6 +400,11 @@ Every error uses the same envelope, and every response carries `X-Request-ID`:
 - Speed and memory: 15–40 s per page on CPU, about 4 GB of RAM per worker. Hence the default of 5 OCR
   pages per request.
 - Quality depends on the scan, starting with resolution (PDF pages are rasterized at 200 DPI).
+- Identity cards and other documents with patterned backgrounds: some background noise is
+  read as short junk lines. Such pages get `OCR_LOW_CONFIDENCE`. Uncertain lines are kept so no
+  real text is lost; `text_rec_score_thresh` drops them, at the cost of some faint real text.
+- Printed forms (a livret de famille, for example) are often read as tables. Labels and values
+  can then land in neighbouring cells.
 - Footnotes cannot be linked to their reference marks.
 - Some languages (Arabic, Devanagari, non-East-Slavic Cyrillic) use the older, less accurate
   PP-OCRv3 models.

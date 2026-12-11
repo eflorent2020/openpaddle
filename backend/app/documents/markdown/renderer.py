@@ -515,17 +515,25 @@ class _Context:
 
     def image(self, block: ir.Image) -> str:
         if self.opts.images == "none":
-            if block.ocr_text:
-                return escape_text(collapse_whitespace(block.ocr_text))
+            if block.ocr_text:  # one recognized line per line (hard breaks)
+                return self.inlines(ir.lines_to_inlines(block.ocr_text)).lstrip(" ")
             return ""
         alt = escape_text(collapse_whitespace(block.alt), at_line_start=False)
-        return f"![{alt}]({self._image_src(block)})"
+        image = f"![{alt}]({self._image_src(block)})"
+        if block.ocr_text:  # recognized text is never dropped: it follows the image
+            return image + "\n\n" + self.inlines(ir.lines_to_inlines(block.ocr_text)).lstrip(" ")
+        return image
 
     def _html_image(self, block: ir.Image) -> str:
+        text = ""
+        if block.ocr_text:
+            lines = (collapse_whitespace(ln).strip() for ln in block.ocr_text.split("\n"))
+            text = "<br>".join(html_escape(ln) for ln in lines if ln)
         if self.opts.images == "none":
-            return html_escape(collapse_whitespace(block.ocr_text)) if block.ocr_text else ""
+            return text
         alt = html_escape(collapse_whitespace(block.alt))
-        return f'<img src="{html_escape(self._image_src(block))}" alt="{alt}">'
+        image = f'<img src="{html_escape(self._image_src(block))}" alt="{alt}">'
+        return f"{image}<br>{text}" if text else image
 
     def code(self, block: ir.CodeBlock) -> str:
         longest = max((len(m) for m in re.findall(r"`+", block.text)), default=0)

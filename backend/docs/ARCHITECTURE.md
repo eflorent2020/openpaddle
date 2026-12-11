@@ -255,9 +255,12 @@ to single spaces (except code/pre); exactly one blank line between blocks; trail
 - **Formula**: `kind="latex"` → `$$…$$` (display); `kind="text"` → plain paragraph.
   (GFM math is a de-facto extension; documented in README limitations.)
 - **Quote**: `> ` prefix per line.
-- **Images** (`options.images`): `none` → drop image, keep `ocr_text` as paragraph if present;
+- **Images** (`options.images`): `none` → drop image, keep `ocr_text`;
   `reference` (default) → `![alt](asset:img_001)` and base64 in envelope `assets[]`;
-  `embed` → `![alt](data:image/<fmt>;base64,…)`. Alt text escaped.
+  `embed` → `![alt](data:image/<fmt>;base64,…)`. Alt text escaped. **Recognized text is never
+  dropped:** in every mode an image's `ocr_text` follows it, one recognized line per line (hard
+  breaks; `<br>` inside HTML tables). Text in picture regions (ID cards, forms, stamps, a footer
+  read as an image) is not prose, so it is never collapsed into one paragraph.
 - **Page markers**: `<!-- page: N -->` before each page's first block when `page_markers=true`
   (driven by `meta.page_number`, not by `PageBreak` blocks). This is the **only** page
   separator in the output.
@@ -453,7 +456,7 @@ committed spike JSON (`tests/fixtures/paddle/`) is mapped explicitly.
 | `figure_title`, `figure_table_chart_title` | Paragraph (caption kept in reading order; no styling invented) | – |
 | `algorithm` | CodeBlock (text as recognized, no language) | – |
 | `table` | Table from **`block_content`** HTML (§ table sourcing below); empty/unparsable/row-less HTML → Paragraph with the region's text | `UNSUPPORTED_REGION` when unparsable |
-| `image`, `chart`, `seal` | Image (crop of the page image by bbox → asset) + `ocr_text` = the block's text (`block_content`, else OCR lines inside the bbox). Phase 0 follow-up: on a degraded scan the page **footer came back as `image`** with its text in `block_content`, so the text must never be dropped (`images=none` keeps it as a paragraph, §4) | – |
+| `image`, `chart`, `seal` | Image (crop of the page image by bbox → asset) + `ocr_text` = the recognized lines inside the bbox, one per line (`block_content` when fewer than 2 lines). Phase 0 follow-up: on a degraded scan the page **footer came back as `image`** with its text in `block_content`, so the text must never be dropped (`images=none` keeps it as a paragraph, §4) | – |
 | `formula` | Formula(kind="latex") when the formula sub-module is enabled; otherwise Image crop | `UNSUPPORTED_REGION` when disabled |
 | `formula_number` | Paragraph (the literal `(n)` as recognized) | – |
 | `header`, `header_image` | Header | – |
@@ -464,7 +467,9 @@ committed spike JSON (`tests/fixtures/paddle/`) is mapped explicitly.
 - **Table sourcing**: the IR table is parsed (hardened lxml HTML parser) from the table
   block's own `block_content` (Phase 0: it contains the same `<html><body><table>…` as
   `pred_html`), so there is no index pairing to get wrong. colspan/rowspan from HTML attrs
-  (model output is untrusted: non-numeric → 1, clamped to [1, 64]);
+  (model output is untrusted: non-numeric → 1, clamped to [1, 64]). The HTML is parsed as
+  **UTF-8 explicitly**: libxml2's HTML parser otherwise assumes ISO-8859-1 and turns accents
+  into mojibake ("é" → "Ã©");
   `<th>` → `is_header` (never emitted in practice → no header, §4). `table_res_list` is used
   **only for confidence**: the entry whose `cell_box_list` bounding box has the highest IoU
   with `block_bbox` (IoU ≥ 0.5, else no table confidence) supplies `table_ocr_pred.rec_scores`.
@@ -834,6 +839,7 @@ flagged for approval** (PROMPT requires flagging; ★ = new proposal from Phase 
 | MAX_IMAGE_PIXELS | ★50_000_000 | ZIP limits (entries/total MB/ratio) | ★1000 / 200 / 100 |
 | MAX_API_KEYS_PER_USER | ★20 | | |
 | OCR_ENGINE | ★paddle (paddle \| fake \| none) | OCR_STARTUP_TIMEOUT_SECONDS | ★600 |
+| OCR_LOW_CONFIDENCE_THRESHOLD | ★0.80 (0 = off) | | |
 
 ## 12. Dependency & license table (D12)
 

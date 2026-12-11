@@ -26,18 +26,19 @@ class FakeSpec:
     crash_on_job: int | None = None  # 1-based job counter -> os._exit(1)
     error_on_job: int | None = None
     result_text: str = "Texte OCR simulé."
+    confidence: float = 0.99  # mean confidence reported for every page
     startup_error: str | None = None  # report a start-up failure instead of ready
     fail_startups: int | None = None  # with shared_counter: only the first N starts fail
     recycle_on_job: int | None = None  # ask the supervisor for a recycle on this job
     shared_counter: object = None  # multiprocessing.Value: counter survives respawns
 
 
-def fake_result(options: OcrPageOptions, text: str) -> OcrPageResult:
-    meta = ir.BlockMeta(source="ocr", page_number=options.page_number, confidence=0.99)
+def fake_result(options: OcrPageOptions, text: str, confidence: float = 0.99) -> OcrPageResult:
+    meta = ir.BlockMeta(source="ocr", page_number=options.page_number, confidence=confidence)
     return OcrPageResult(
         blocks=[ir.Paragraph(meta=meta, inlines=[ir.Text(text=text)])],
         assets=[],
-        mean_confidence=0.99,
+        mean_confidence=confidence,
         warnings=[],
     )
 
@@ -87,7 +88,7 @@ def fake_worker_main(conn: object, spec: FakeSpec) -> None:
         if spec.error_on_job == counter:
             conn.send(("error", job_id, "CONVERSION_FAILED", "fake engine error"))  # type: ignore[attr-defined]
             continue
-        conn.send(("result", job_id, fake_result(options, spec.result_text)))  # type: ignore[attr-defined]
+        conn.send(("result", job_id, fake_result(options, spec.result_text, spec.confidence)))  # type: ignore[attr-defined]
 
 
 class _FakeLease:
@@ -135,7 +136,7 @@ class FakeOcrEngine:
             time.sleep(self.spec.job_delay)
         if self.spec.error_on_job == self._counter:
             raise AppError("CONVERSION_FAILED", "fake engine error")
-        return fake_result(options, self.spec.result_text)
+        return fake_result(options, self.spec.result_text, self.spec.confidence)
 
     def acquire_lease(self, ocr_pages: int) -> _FakeLease:
         deadline = time.monotonic() + self._queue_wait

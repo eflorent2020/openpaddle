@@ -526,7 +526,10 @@ Verified by probing the installed engine (adapter coded against these facts):
 - `overall_ocr_res.rec_scores` is a plain **list**; `rec_boxes` is an **ndarray (N, 4)**.
 - `res.markdown` also carries `page_continuation_flags` and `page_index` (multi-page PDFs).
 - `lxml.etree.HTMLParser` does **not** accept `resolve_entities` (XMLParser-only); the adapter
-  uses `HTMLParser(no_network=True, recover=True, huge_tree=False)` and `itertext()` for cell text.
+  uses `HTMLParser(no_network=True, recover=True, huge_tree=False, encoding="utf-8")` and
+  `itertext()` for cell text. **`encoding="utf-8"` is mandatory** (found on a real livret de
+  famille): without it libxml2 decodes the bytes as ISO-8859-1 and every accent in a table
+  becomes mojibake ("Prénoms" → "PrÃ©noms"). The spike fixtures had no accented table.
 - Live `LayoutBlock.bbox` can differ from the saved JSON `block_bbox` (merged/expanded boxes);
   the adapter consistently uses `block_bbox` from `to_dict()`/JSON for confidence and crops.
 - Worker processes verify `manifest.json` (fingerprint + model dirs) **before importing paddle**

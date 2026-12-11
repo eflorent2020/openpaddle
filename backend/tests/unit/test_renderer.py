@@ -159,10 +159,27 @@ def test_images_modes() -> None:
     asset = ir.Asset(id="img_001", format="png", data=b"\x89PNG-data")
     img = ir.Image(meta=meta(), asset_id="img_001", alt="Logo", ocr_text="texte OCR")
     d = doc(img, assets=[asset])
-    assert md(d) == "![Logo](asset:img_001)\n"
+    # recognized text is never dropped: it follows the image in every mode
+    assert md(d) == "![Logo](asset:img_001)\n\ntexte OCR\n"
     assert md(d, RenderOptions(images="none")) == "texte OCR\n"
     embedded = md(d, RenderOptions(images="embed"))
-    assert embedded == f"![Logo](data:image/png;base64,{base64.b64encode(asset.data).decode()})\n"
+    b64 = base64.b64encode(asset.data).decode()
+    assert embedded == f"![Logo](data:image/png;base64,{b64})\n\ntexte OCR\n"
+    bare = doc(ir.Image(meta=meta(), asset_id="img_001", alt="Logo"), assets=[asset])
+    assert md(bare) == "![Logo](asset:img_001)\n"
+
+
+def test_picture_region_text_one_line_per_line() -> None:
+    """ID cards, forms: each recognized line stays a line (hard breaks), never one blob."""
+    asset = ir.Asset(id="img_001", format="png", data=b"\x89PNG-data")
+    img = ir.Image(
+        meta=meta(),
+        asset_id="img_001",
+        ocr_text="NOM / Surname\nBRICHE\n\nIDFRA<<<",
+    )
+    d = doc(img, assets=[asset])
+    assert md(d, RenderOptions(images="none")) == "NOM / Surname  \nBRICHE  \nIDFRA\\<\\<\\<\n"
+    assert md(d).endswith("NOM / Surname  \nBRICHE  \nIDFRA\\<\\<\\<\n")
 
 
 def test_page_markers() -> None:
