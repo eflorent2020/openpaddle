@@ -93,7 +93,8 @@ def get_capabilities(request: Request) -> CapabilitiesResponse:
     return CapabilitiesResponse(
         formats=(
             ["docx"]
-            + (["doc"] if legacy_doc else [])
+            + ["docm"]  # macros stripped, no external tool needed
+            + (["doc", "odt"] if legacy_doc else [])
             + (["pdf", "image"] if ocr_available else ["pdf"])  # images are OCR-only inputs
         ),
         image_formats=["jpeg", "png", "bmp", "tiff", "webp"] if ocr_available else [],

@@ -1,4 +1,5 @@
-"""Legacy Word (.doc, OLE2 binary) -> DOCX through a headless LibreOffice process.
+"""Legacy Word (.doc, OLE2 binary) and OpenDocument text (.odt) -> DOCX through a headless
+LibreOffice process.
 
 The converted bytes then follow the regular DOCX path (same extractor, same limits, same OCR
 of embedded images), so .doc support adds no second extractor to maintain.
@@ -9,8 +10,8 @@ Untrusted input, so the converter is boxed:
   lock files, parallel calls are independent), deleted afterwards;
 - macros are never run: headless conversion does not execute document macros, and the
   profile is fresh (macro security at its default "high");
-- no shell; the input file name is fixed (`input.doc`), never the client's name.
-Encrypted .doc files cannot be loaded without a password: conversion fails -> INVALID_FILE.
+- no shell; the input file name is fixed (`input.doc` / `input.odt`), never the client's name.
+Encrypted files cannot be loaded without a password: conversion fails -> INVALID_FILE.
 """
 
 from __future__ import annotations
@@ -39,12 +40,22 @@ def soffice_available(binary: str) -> bool:
     return shutil.which(binary) is not None
 
 
+ODT_MIMETYPE = b"application/vnd.oasis.opendocument.text"
+
+
 def convert_doc_to_docx(data: bytes, *, binary: str, timeout_seconds: int) -> bytes:
+    return convert_to_docx(data, "doc", binary=binary, timeout_seconds=timeout_seconds)
+
+
+def convert_to_docx(data: bytes, kind: str, *, binary: str, timeout_seconds: int) -> bytes:
+    """``kind`` = "doc" or "odt" (the fixed input file extension LibreOffice loads by)."""
+    if kind not in ("doc", "odt"):
+        raise ValueError(kind)
     if not soffice_available(binary):
-        raise AppError("UNSUPPORTED_FORMAT", "Legacy .doc files are not supported on this server.")
-    with tempfile.TemporaryDirectory(prefix="ocr-doc-") as work:
+        raise AppError("UNSUPPORTED_FORMAT", f".{kind} files are not supported on this server.")
+    with tempfile.TemporaryDirectory(prefix="ocr-lo-") as work:
         root = Path(work)
-        source = root / "input.doc"
+        source = root / f"input.{kind}"
         source.write_bytes(data)
         profile = (root / "profile").as_uri()
         command = [
@@ -82,7 +93,7 @@ def convert_doc_to_docx(data: bytes, *, binary: str, timeout_seconds: int) -> by
             os.killpg(process.pid, signal.SIGKILL)
             process.wait()
             raise AppError(
-                "CONVERSION_FAILED", "The .doc file could not be converted in time."
+                "CONVERSION_FAILED", f"The .{kind} file could not be converted in time."
             ) from None
         finally:
             if process.poll() is None:  # pragma: no cover - defensive
@@ -90,6 +101,7 @@ def convert_doc_to_docx(data: bytes, *, binary: str, timeout_seconds: int) -> by
         output = root / "out" / "input.docx"
         if process.returncode != 0 or not output.is_file() or output.stat().st_size == 0:
             raise AppError(
-                "INVALID_FILE", "The .doc file could not be read (corrupted or password-protected)."
+                "INVALID_FILE",
+                f"The .{kind} file could not be read (corrupted or password-protected).",
             )
         return output.read_bytes()

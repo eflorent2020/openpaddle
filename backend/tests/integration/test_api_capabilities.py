@@ -28,8 +28,9 @@ def test_capabilities(client: TestClient) -> None:
     assert body["ocr"]["formula"] is False
 
 
-# .doc is advertised only where LibreOffice is installed (the image; not every dev/CI host)
-LEGACY = ["doc"] if shutil.which("soffice") else []
+# .docm always (macros stripped in Python); .doc/.odt only where LibreOffice is installed
+# (the image; not every dev/CI host)
+LEGACY = ["docm", *(["doc", "odt"] if shutil.which("soffice") else [])]
 
 
 def test_openapi_operation_ids(client: TestClient) -> None:

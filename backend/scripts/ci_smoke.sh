@@ -3,7 +3,7 @@
 #   scripts/ci_smoke.sh ocr-api:cpu
 # 1. the OCR stack imports inside the image (system libraries present: libGL, libgomp, glib);
 # 2. native-only server (OCR_ENGINE=none): migrations ran, /readyz is ready, register a user and
-#    convert a DOCX with curl through both transports, and a legacy .doc (LibreOffice);
+#    convert a DOCX with curl through both transports, then .doc/.odt (LibreOffice) and .docm;
 # 3. paddle engine without models: the pool fails fast with the download-models hint and never
 #    downloads anything (CI has no models; workers must not fetch them).
 set -euo pipefail
@@ -68,16 +68,20 @@ if ! grep -qi '^x-request-id:' "$headers" || ! grep -qi '^x-credits:' "$headers"
     fail "usage headers"
 fi
 echo "base64 DOCX (text/markdown): headers ok"
-DOC="$ROOT/tests/fixtures/real/rapport_libreoffice.doc"
-legacy=$(curl -sf -X POST "http://127.0.0.1:$PORT/v1/convert" -H "Authorization: Bearer $KEY" \
-    -F "file=@$DOC") || fail "legacy .doc convert (LibreOffice missing from the image?)"
-echo "$legacy" | python3 -c '
-import json, sys
+# .doc/.odt need LibreOffice in the image; .docm has its macros stripped (never run)
+for spec in "rapport_libreoffice.doc:doc:LEGACY_DOC_CONVERTED" \
+    "rapport_libreoffice.odt:odt:ODT_CONVERTED" "rapport_macro.docm:docm:MACROS_REMOVED"; do
+    IFS=: read -r file kind code <<< "$spec"
+    out=$(curl -sf -X POST "http://127.0.0.1:$PORT/v1/convert" -H "Authorization: Bearer $KEY" \
+        -F "file=@$ROOT/tests/fixtures/real/$file") || fail ".$kind convert"
+    echo "$out" | KIND="$kind" CODE="$code" python3 -c '
+import json, os, sys
 body = json.load(sys.stdin)
-assert body["document"]["format"] == "doc", body["document"]
+assert body["document"]["format"] == os.environ["KIND"], body["document"]
 assert "Rapport" in body["markdown"], body["markdown"][:200]
-assert body["warnings"][0]["code"] == "LEGACY_DOC_CONVERTED", body["warnings"]
-print("legacy .doc (LibreOffice):", body["usage"])' || fail "legacy .doc result"
+assert body["warnings"][0]["code"] == os.environ["CODE"], body["warnings"]
+print(".%s:" % os.environ["KIND"], body["usage"])' || fail ".$kind result"
+done
 
 echo "== 3. paddle engine without models fails fast"
 docker run -d --name "$NAME-paddle" -p "127.0.0.1:$((PORT + 1)):8000" \

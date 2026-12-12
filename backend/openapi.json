@@ -1541,6 +1541,8 @@
             "enum": [
               "docx",
               "doc",
+              "docm",
+              "odt",
               "pdf",
               "image"
             ],

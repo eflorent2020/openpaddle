@@ -70,3 +70,8 @@ def test_other_ole_containers_stay_unsupported() -> None:
     with pytest.raises(AppError) as exc:
         detect_format(fake_xls)
     assert exc.value.code == "UNSUPPORTED_FORMAT"
+
+
+def test_odt_and_docm_are_detected() -> None:
+    assert detect_format((FIXTURES_REAL / "rapport_libreoffice.odt").read_bytes()) == "odt"
+    assert detect_format((FIXTURES_REAL / "rapport_macro.docm").read_bytes()) == "docm"

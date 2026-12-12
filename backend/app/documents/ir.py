@@ -31,6 +31,8 @@ HEADER_FOOTER_REMOVED = "HEADER_FOOTER_REMOVED"
 LINK_SCHEME_REMOVED = "LINK_SCHEME_REMOVED"
 TEXT_LAYER_GARBLED = "TEXT_LAYER_GARBLED"
 LEGACY_DOC_CONVERTED = "LEGACY_DOC_CONVERTED"
+ODT_CONVERTED = "ODT_CONVERTED"
+MACROS_REMOVED = "MACROS_REMOVED"
 
 
 # --- inlines ---
@@ -219,7 +221,7 @@ class ConversionWarning:  # not `Warning`: that would shadow the Python builtin
 
 @dataclass
 class DocMetadata:
-    format: Literal["docx", "doc", "pdf", "image"]
+    format: Literal["docx", "doc", "docm", "odt", "pdf", "image"]
     filename: str | None = None
     page_count: int = 0
     language: str | None = None

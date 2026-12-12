@@ -60,7 +60,7 @@ class JsonConvertRequest(BaseModel):
 
 class DocumentInfo(BaseModel):
     filename: str | None
-    format: Literal["docx", "doc", "pdf", "image"]
+    format: Literal["docx", "doc", "docm", "odt", "pdf", "image"]
     page_count: int
     language: str | None
 

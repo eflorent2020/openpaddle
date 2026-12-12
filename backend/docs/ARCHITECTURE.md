@@ -200,7 +200,7 @@ Rules:
   `COMMENTS_IGNORED`, `SMARTART_IGNORED`, `CHART_IGNORED`, `OLE_IGNORED`, `LAYOUT_AMBIGUOUS`,
   `TABLE_FLATTENED`, `TABLE_HEADER_ASSUMED`, `OCR_LOW_CONFIDENCE`, `IMAGE_FORMAT_FALLBACK`,
   `UNSUPPORTED_REGION`, `ENDNOTES_APPENDED`, `HEADER_FOOTER_REMOVED`, `LINK_SCHEME_REMOVED`,
-  `TEXT_LAYER_GARBLED`, `LEGACY_DOC_CONVERTED`.
+  `TEXT_LAYER_GARBLED`, `LEGACY_DOC_CONVERTED`, `ODT_CONVERTED`, `MACROS_REMOVED`.
 - **Heading levels for PDF/OCR** (`documents/headings.py`, shared): extractors emit `Heading`
   with `size_hint`; after page assembly, `assign_heading_levels(document)` clusters distinct
   `size_hint` values (values within 15 % merged — wider than the ±11 % spread of the
@@ -349,7 +349,13 @@ to single spaces (except code/pre); exactly one blank line between blocks; trail
   LibreOffice (`documents/legacy_doc.py`: own process group killed on timeout, throwaway
   profile and work dir, no shell, macros never run), then the DOCX path; warning
   `LEGACY_DOC_CONVERTED`. Other OLE2 containers (.xls, .ppt, encrypted OOXML) stay rejected.
-- **Reject** `.docm` (vbaProject.bin / macro content-type), encrypted/IRM packages →
+- **`.odt`** (ZIP whose `mimetype` is OpenDocument text) → same LibreOffice conversion, then the
+  DOCX path; warning `ODT_CONVERTED`.
+- **`.docm`** → `documents/macros.py` removes the VBA parts (`vbaProject.bin`, `vbaData.xml`,
+  their relationships) and declares the main part a regular document; macros are never run.
+  `check_docx_package` then re-checks the result (it still rejects any package that mentions a
+  VBA project). Warning `MACROS_REMOVED`.
+- **Reject** encrypted/IRM packages →
   `UNSUPPORTED_FORMAT` (415).
 - XML parsing: **hardened lxml parser** — `resolve_entities=False`, `no_network=True`,
   `dtd_validation=False`, `load_dtd=False`, huge_tree=False (see R4).

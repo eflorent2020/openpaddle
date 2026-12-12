@@ -21,6 +21,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
+from typing import Literal
 
 from app.core.config import Settings
 from app.core.exceptions import AppError
@@ -35,7 +36,8 @@ from app.documents.image_extractor import (
     prepare_single,
 )
 from app.documents.ingest import ConvertOptions, InputDocument
-from app.documents.legacy_doc import convert_doc_to_docx
+from app.documents.legacy_doc import convert_to_docx
+from app.documents.macros import strip_macros
 from app.documents.markdown.renderer import RenderOptions, render
 from app.documents.pdf.classifier import PdfOptions
 from app.documents.pdf.rasterizer import rasterize_page
@@ -68,6 +70,19 @@ class ConversionResult:
     warnings: list[ir.ConversionWarning] = field(default_factory=list)
     language: str | None = None
     processing_time_ms: int = 0
+
+
+# .doc/.odt converted by LibreOffice: the first warning of the response says so
+_CONVERTED_NOTES: dict[str, tuple[str, str]] = {
+    "doc": (
+        ir.LEGACY_DOC_CONVERTED,
+        "Legacy Word .doc converted to DOCX before extraction; rare layout features may differ.",
+    ),
+    "odt": (
+        ir.ODT_CONVERTED,
+        "OpenDocument .odt converted to DOCX before extraction; rare layout features may differ.",
+    ),
+}
 
 
 class ConversionService:
@@ -166,8 +181,10 @@ class ConversionService:
 
         if fmt == "docx":
             result = self._convert_docx(document, opts, language, quota_check)
-        elif fmt == "doc":
-            result = self._convert_doc(document, opts, language, quota_check)
+        elif fmt in ("doc", "odt"):
+            result = self._convert_via_libreoffice(fmt, document, opts, language, quota_check)
+        elif fmt == "docm":
+            result = self._convert_docm(document, opts, language, quota_check)
         elif fmt == "pdf":
             result = self._convert_pdf(document, opts, language, deadline, quota_check)
         else:
@@ -268,35 +285,59 @@ class ConversionService:
             doc, opts, "docx", document.declared_name, native_pages, ocr_pages, language
         )
 
-    # ---- legacy .doc ----
-    def _convert_doc(
+    # ---- .doc / .odt (LibreOffice) and .docm (macros stripped) -> the DOCX path ----
+    def _convert_via_libreoffice(
         self,
+        kind: Literal["doc", "odt"],
         document: InputDocument,
         opts: ConvertOptions,
         language: str,
         quota_check: QuotaCheck | None = None,
     ) -> ConversionResult:
-        """.doc -> DOCX (LibreOffice, boxed) -> the regular DOCX path, reported as "doc"."""
+        """.doc/.odt -> DOCX (LibreOffice, boxed) -> the regular DOCX path, reported as such."""
         s = self._settings
         if not s.legacy_doc_enabled:
-            raise AppError(
-                "UNSUPPORTED_FORMAT", "Legacy .doc files are not supported on this server."
-            )
+            raise AppError("UNSUPPORTED_FORMAT", f".{kind} files are not supported on this server.")
         with self._native():
-            docx = convert_doc_to_docx(
+            docx = convert_to_docx(
                 document.data,
+                kind,
                 binary=s.legacy_doc_soffice,
                 timeout_seconds=s.legacy_doc_timeout_seconds,
             )
         result = self._convert_docx(
             InputDocument(docx, document.declared_name), opts, language, quota_check
         )
-        result.format = "doc"
+        result.format = kind
+        code, message = _CONVERTED_NOTES[kind]
+        result.warnings.insert(0, ir.ConversionWarning(code, message))
+        return result
+
+    def _convert_docm(
+        self,
+        document: InputDocument,
+        opts: ConvertOptions,
+        language: str,
+        quota_check: QuotaCheck | None = None,
+    ) -> ConversionResult:
+        """.docm -> macro parts removed (never run) -> the regular DOCX path."""
+        s = self._settings
+        limits = ZipLimits(
+            max_entries=s.zip_max_entries,
+            max_total_uncompressed_bytes=s.zip_max_total_uncompressed_mb * 1024 * 1024,
+            max_compression_ratio=s.zip_max_compression_ratio,
+        )
+        with self._native():
+            docx = strip_macros(document.data, limits)
+        result = self._convert_docx(
+            InputDocument(docx, document.declared_name), opts, language, quota_check
+        )
+        result.format = "docm"
         result.warnings.insert(
             0,
             ir.ConversionWarning(
-                ir.LEGACY_DOC_CONVERTED,
-                "Legacy Word .doc converted to DOCX before extraction; rare layout features may differ.",
+                ir.MACROS_REMOVED,
+                "Macro-enabled document: its macros were removed without being run.",
             ),
         )
         return result

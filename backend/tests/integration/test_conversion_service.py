@@ -262,3 +262,39 @@ def test_legacy_doc_disabled_is_rejected(settings: Settings) -> None:
     with pytest.raises(AppError) as exc:
         ConversionService(FakeOcrEngine(), off).convert(InputDocument(data, "r.doc"))
     assert exc.value.code == "UNSUPPORTED_FORMAT"
+
+
+REAL = Path(__file__).resolve().parents[1] / "fixtures" / "real"
+
+
+@pytest.mark.skipif(shutil.which("soffice") is None, reason="LibreOffice not installed")
+def test_odt_goes_through_the_docx_path(settings: Settings) -> None:
+    data = (REAL / "rapport_libreoffice.odt").read_bytes()
+    result = ConversionService(FakeOcrEngine(), settings).convert(InputDocument(data, "r.odt"))
+    assert result.format == "odt"
+    assert result.warnings[0].code == "ODT_CONVERTED"
+    assert "Rapport" in result.markdown and "12,4" in result.markdown
+
+
+def test_docm_macros_are_stripped_not_run(settings: Settings) -> None:
+    import io
+    import zipfile
+
+    from app.documents.macros import strip_macros
+    from app.documents.safety import check_docx_package
+
+    data = (REAL / "rapport_macro.docm").read_bytes()
+    result = ConversionService(FakeOcrEngine(), settings).convert(InputDocument(data, "r.docm"))
+    assert result.format == "docm"
+    assert result.warnings[0].code == "MACROS_REMOVED"
+    plain = ConversionService(FakeOcrEngine(), settings).convert(
+        InputDocument((REAL / "rapport_libreoffice.docx").read_bytes(), "r.docx")
+    )
+    assert result.markdown == plain.markdown  # same content as the macro-free original
+    stripped = strip_macros(data)
+    with zipfile.ZipFile(io.BytesIO(stripped)) as zf:
+        names = zf.namelist()
+        assert not [n for n in names if "vba" in n.lower()]
+        assert b"vbaProject" not in zf.read("word/_rels/document.xml.rels")
+        assert b"macroEnabled" not in zf.read("[Content_Types].xml")
+    check_docx_package(stripped)  # a valid, macro-free DOCX
