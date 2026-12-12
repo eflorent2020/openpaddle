@@ -13,6 +13,7 @@ from starlette.responses import JSONResponse
 
 from app.core.config import Settings
 from app.core.logging import get_logger
+from app.documents.legacy_doc import soffice_available
 from app.engines.paddle import languages
 from app.schemas.capabilities import (
     CapabilitiesResponse,
@@ -88,9 +89,13 @@ def get_capabilities(request: Request) -> CapabilitiesResponse:
                 note=info["note"],
             )
         )
+    legacy_doc = settings.legacy_doc_enabled and soffice_available(settings.legacy_doc_soffice)
     return CapabilitiesResponse(
-        # images are OCR-only inputs
-        formats=["docx", "pdf", "image"] if ocr_available else ["docx", "pdf"],
+        formats=(
+            ["docx"]
+            + (["doc"] if legacy_doc else [])
+            + (["pdf", "image"] if ocr_available else ["pdf"])  # images are OCR-only inputs
+        ),
         image_formats=["jpeg", "png", "bmp", "tiff", "webp"] if ocr_available else [],
         languages=infos,
         default_language=settings.ocr_default_language,

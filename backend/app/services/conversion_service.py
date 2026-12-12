@@ -35,6 +35,7 @@ from app.documents.image_extractor import (
     prepare_single,
 )
 from app.documents.ingest import ConvertOptions, InputDocument
+from app.documents.legacy_doc import convert_doc_to_docx
 from app.documents.markdown.renderer import RenderOptions, render
 from app.documents.pdf.classifier import PdfOptions
 from app.documents.pdf.rasterizer import rasterize_page
@@ -165,6 +166,8 @@ class ConversionService:
 
         if fmt == "docx":
             result = self._convert_docx(document, opts, language, quota_check)
+        elif fmt == "doc":
+            result = self._convert_doc(document, opts, language, quota_check)
         elif fmt == "pdf":
             result = self._convert_pdf(document, opts, language, deadline, quota_check)
         else:
@@ -264,6 +267,39 @@ class ConversionService:
         return self._finish(
             doc, opts, "docx", document.declared_name, native_pages, ocr_pages, language
         )
+
+    # ---- legacy .doc ----
+    def _convert_doc(
+        self,
+        document: InputDocument,
+        opts: ConvertOptions,
+        language: str,
+        quota_check: QuotaCheck | None = None,
+    ) -> ConversionResult:
+        """.doc -> DOCX (LibreOffice, boxed) -> the regular DOCX path, reported as "doc"."""
+        s = self._settings
+        if not s.legacy_doc_enabled:
+            raise AppError(
+                "UNSUPPORTED_FORMAT", "Legacy .doc files are not supported on this server."
+            )
+        with self._native():
+            docx = convert_doc_to_docx(
+                document.data,
+                binary=s.legacy_doc_soffice,
+                timeout_seconds=s.legacy_doc_timeout_seconds,
+            )
+        result = self._convert_docx(
+            InputDocument(docx, document.declared_name), opts, language, quota_check
+        )
+        result.format = "doc"
+        result.warnings.insert(
+            0,
+            ir.ConversionWarning(
+                ir.LEGACY_DOC_CONVERTED,
+                "Legacy Word .doc converted to DOCX before extraction; rare layout features may differ.",
+            ),
+        )
+        return result
 
     # ---- PDF ----
     def _convert_pdf(

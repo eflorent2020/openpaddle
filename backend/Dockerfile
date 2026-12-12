@@ -39,8 +39,10 @@ ARG WITH_PADDLE=true
 #   (its runtime check looks up that exact distribution name, so -headless is rejected); that
 #   cv2 links libGL/glib/X11. Debian trixie names (glib has the t64 suffix); libgl1 pulls
 #   libglx0/libgldispatch0/libx11-6/libxcb1.
+# - libreoffice-writer-nogui: converts legacy Word .doc to DOCX (app/documents/legacy_doc.py),
+#   headless only, no recommends (no Java). MPL-2.0, run unmodified as a separate process.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends tini \
+    && apt-get install -y --no-install-recommends tini libreoffice-writer-nogui \
     && if [ "$WITH_PADDLE" = "true" ]; then \
          apt-get install -y --no-install-recommends libgomp1 libgl1 libglib2.0-0t64; \
        fi \

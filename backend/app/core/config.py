@@ -126,6 +126,11 @@ class Settings(BaseSettings):
     # OCR pages (and DOCX embedded images) whose mean line confidence is below this get an
     # OCR_LOW_CONFIDENCE warning; 0 disables it.
     ocr_low_confidence_threshold: float = Field(default=0.80, ge=0.0, le=1.0)
+    # Legacy Word .doc: converted to DOCX by a headless LibreOffice process, then the DOCX path.
+    # Disabled, or soffice not installed -> .doc is rejected (415) as before.
+    legacy_doc_enabled: bool = True
+    legacy_doc_soffice: str = "soffice"
+    legacy_doc_timeout_seconds: int = Field(default=60, gt=0, le=600)
 
     # --- concurrency ---
     native_max_concurrency: int = Field(default=4, ge=1)

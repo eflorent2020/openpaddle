@@ -1540,6 +1540,7 @@
             "type": "string",
             "enum": [
               "docx",
+              "doc",
               "pdf",
               "image"
             ],

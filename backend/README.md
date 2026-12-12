@@ -4,6 +4,9 @@ Convert **DOCX, PDF and images** (JPEG, PNG, BMP, TIFF incl. multi-page, WebP) t
 **GitHub-Flavored Markdown** through a synchronous REST API authenticated with API keys.
 
 - DOCX is read natively: headings, lists, tables, links, footnotes, images.
+- Legacy Word `.doc` (97-2003) is converted to DOCX by a headless LibreOffice process, then
+  follows exactly the DOCX path (including OCR of embedded images). The response says
+  `"format": "doc"` and carries a `LEGACY_DOC_CONVERTED` warning.
 - PDFs are classified page by page. Pages with a usable text layer are extracted natively.
   Scanned or garbled pages go through OCR (PaddleOCR PP-StructureV3), and the results are
   merged back in page order.
@@ -137,6 +140,7 @@ the process with a readable message. The ones you are most likely to change:
 | `CREDIT_PER_OCR_PAGE` / `CREDIT_PER_NATIVE_PAGE` | 1.0 / 0.1 | credits per request = ceil(sum) |
 | `USAGE_MONTHLY_CREDIT_LIMIT` | 0 (unlimited) | default monthly quota (a per-user override is possible) |
 | `MAX_API_KEYS_PER_USER` | 20 | usable keys per user |
+| `LEGACY_DOC_ENABLED` / `LEGACY_DOC_TIMEOUT_SECONDS` | true / 60 | accept legacy `.doc` (needs `soffice`, present in the image); conversion deadline |
 | `OCR_LOW_CONFIDENCE_THRESHOLD` | 0.80 | OCR pages below this mean confidence get an `OCR_LOW_CONFIDENCE` warning (0 = off) |
 
 ## Docker: CPU and GPU
@@ -332,6 +336,7 @@ Browsers need `CORS_ORIGINS` to include the app's origin. The `X-*` usage header
     `HEADER_FOOTER_REMOVED`.
   - OCR and images: `OCR_LOW_CONFIDENCE`, `IMAGE_FORMAT_FALLBACK`, `UNSUPPORTED_REGION`.
   - Text and links: `TEXT_LAYER_GARBLED`, `LINK_SCHEME_REMOVED`.
+  - Legacy formats: `LEGACY_DOC_CONVERTED` (a `.doc` was converted to DOCX first).
 - **Credits** are whole numbers: `ceil(ocr_pages × 1.0 + native_pages × 0.1)` by default.
   A DOCX's native pages are `ceil(words / 3000)`.
 
@@ -356,7 +361,7 @@ Every error uses the same envelope, and every response carries `X-Request-ID`:
 | `INVALID_BASE64` | 400 | bad base64, or a `data:` URI |
 | `INVALID_REQUEST` / `INVALID_OPTIONS` / `UNSUPPORTED_LANGUAGE` | 422 | validation (details list the fields, never your values) |
 | `INVALID_FILE` / `PDF_ENCRYPTED` | 422 | corrupted file / password-protected PDF |
-| `UNSUPPORTED_FORMAT` | 415 | not DOCX/PDF/image by its bytes (`.doc`, `.docm`, GIF…) |
+| `UNSUPPORTED_FORMAT` | 415 | not DOCX/DOC/PDF/image by its bytes (`.docm`, `.xls`, GIF…), or `.doc` on a server without LibreOffice |
 | `FILE_TOO_LARGE` / `DOCUMENT_TOO_MANY_PAGES` | 413 | size / page limits |
 | `USAGE_LIMIT_EXCEEDED` | 402 | monthly credit quota (checked before OCR) |
 | `RATE_LIMIT_EXCEEDED` | 429 | per-key rate limit (+ `Retry-After`) |
@@ -489,6 +494,7 @@ The OCR stack brings in some weak-copyleft packages, used unmodified and loaded 
 | cssutils / encutils | LGPL-3.0+ | via premailer (paddlex HTML export helpers, not called); same |
 | opencv-contrib-python | Apache-2.0, bundles FFmpeg/Qt (LGPL), libgfortran (GPL + runtime exception), OpenSSL 1.1 (EOL) | required by paddlex (non-headless wheel). Bundled libraries are unmodified shared objects. The EOL OpenSSL is reached only through FFmpeg network I/O, never by image-only use (accepted risk, tracked) |
 | certifi | MPL-2.0 | CA bundle, unmodified |
+| LibreOffice Writer (`libreoffice-writer-nogui`, Debian package) | MPL-2.0 | converts `.doc` to DOCX; run unmodified as a separate process, never linked |
 
 The full pinned table with justifications is in
 [docs/ARCHITECTURE.md §12](docs/ARCHITECTURE.md#12-dependency--license-table-d12).

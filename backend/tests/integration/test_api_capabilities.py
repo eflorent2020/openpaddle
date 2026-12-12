@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -16,7 +17,7 @@ def test_capabilities(client: TestClient) -> None:
     response = client.get("/v1/capabilities")  # no auth
     assert response.status_code == 200
     body = response.json()
-    assert body["formats"] == ["docx", "pdf", "image"]
+    assert body["formats"] == ["docx", *LEGACY, "pdf", "image"]
     assert "tiff" in body["image_formats"]
     fr = next(lang for lang in body["languages"] if lang["code"] == "fr")
     assert fr["rec_model"] == "latin_PP-OCRv5_mobile_rec"
@@ -25,6 +26,10 @@ def test_capabilities(client: TestClient) -> None:
     assert body["limits"]["max_upload_size_mb"] == 25
     assert body["ocr"]["tables"] is True
     assert body["ocr"]["formula"] is False
+
+
+# .doc is advertised only where LibreOffice is installed (the image; not every dev/CI host)
+LEGACY = ["doc"] if shutil.which("soffice") else []
 
 
 def test_openapi_operation_ids(client: TestClient) -> None:
@@ -65,7 +70,7 @@ def test_capabilities_without_ocr(client: TestClient) -> None:
     body = client.get("/v1/capabilities").json()  # test default: OCR_ENGINE=none
     assert body["ocr"]["available"] is False
     assert body["languages"] == [] and body["image_formats"] == []
-    assert body["formats"] == ["docx", "pdf"]
+    assert body["formats"] == ["docx", *LEGACY, "pdf"]
 
 
 def test_openapi_has_no_framework_validation_schema(client: TestClient) -> None:

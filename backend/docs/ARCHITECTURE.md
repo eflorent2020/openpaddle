@@ -200,7 +200,7 @@ Rules:
   `COMMENTS_IGNORED`, `SMARTART_IGNORED`, `CHART_IGNORED`, `OLE_IGNORED`, `LAYOUT_AMBIGUOUS`,
   `TABLE_FLATTENED`, `TABLE_HEADER_ASSUMED`, `OCR_LOW_CONFIDENCE`, `IMAGE_FORMAT_FALLBACK`,
   `UNSUPPORTED_REGION`, `ENDNOTES_APPENDED`, `HEADER_FOOTER_REMOVED`, `LINK_SCHEME_REMOVED`,
-  `TEXT_LAYER_GARBLED`.
+  `TEXT_LAYER_GARBLED`, `LEGACY_DOC_CONVERTED`.
 - **Heading levels for PDF/OCR** (`documents/headings.py`, shared): extractors emit `Heading`
   with `size_hint`; after page assembly, `assign_heading_levels(document)` clusters distinct
   `size_hint` values (values within 15 % merged — wider than the ±11 % spread of the
@@ -345,7 +345,11 @@ to single spaces (except code/pre); exactly one blank line between blocks; trail
 - **Tracked changes**: accepted view — skip `w:del`, keep `w:ins` (+ warning once).
   Comments, SmartArt, charts, OLE → warning, never fail. OMML equations → plain text
   (`EQUATION_FLATTENED`).
-- **Reject** `.docm` (vbaProject.bin / macro content-type), `.doc`, encrypted/IRM packages →
+- **Legacy `.doc`** (OLE2 with a `WordDocument` stream) → converted to DOCX by headless
+  LibreOffice (`documents/legacy_doc.py`: own process group killed on timeout, throwaway
+  profile and work dir, no shell, macros never run), then the DOCX path; warning
+  `LEGACY_DOC_CONVERTED`. Other OLE2 containers (.xls, .ppt, encrypted OOXML) stay rejected.
+- **Reject** `.docm` (vbaProject.bin / macro content-type), encrypted/IRM packages →
   `UNSUPPORTED_FORMAT` (415).
 - XML parsing: **hardened lxml parser** — `resolve_entities=False`, `no_network=True`,
   `dtd_validation=False`, `load_dtd=False`, huge_tree=False (see R4).

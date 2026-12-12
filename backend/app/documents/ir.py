@@ -30,6 +30,7 @@ ENDNOTES_APPENDED = "ENDNOTES_APPENDED"
 HEADER_FOOTER_REMOVED = "HEADER_FOOTER_REMOVED"
 LINK_SCHEME_REMOVED = "LINK_SCHEME_REMOVED"
 TEXT_LAYER_GARBLED = "TEXT_LAYER_GARBLED"
+LEGACY_DOC_CONVERTED = "LEGACY_DOC_CONVERTED"
 
 
 # --- inlines ---
@@ -218,7 +219,7 @@ class ConversionWarning:  # not `Warning`: that would shadow the Python builtin
 
 @dataclass
 class DocMetadata:
-    format: Literal["docx", "pdf", "image"]
+    format: Literal["docx", "doc", "pdf", "image"]
     filename: str | None = None
     page_count: int = 0
     language: str | None = None

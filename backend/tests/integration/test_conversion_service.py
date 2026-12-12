@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import io
+import shutil
+from pathlib import Path
 
 import pytest
 from PIL import Image
@@ -239,3 +241,24 @@ def test_embedded_image_text_keeps_picture_lines() -> None:
         ir.Image(meta=meta, asset_id="img_p1_001", ocr_text="IDFRA<<<\nBRICHE<<FREDERIC"),
     ]
     assert _blocks_text(blocks) == "NOM\nBRICHE\nIDFRA<<<\nBRICHE<<FREDERIC"
+
+
+@pytest.mark.skipif(shutil.which("soffice") is None, reason="LibreOffice not installed")
+def test_legacy_doc_goes_through_the_docx_path(settings: Settings) -> None:
+    data = (
+        Path(__file__).resolve().parents[1] / "fixtures/real/rapport_libreoffice.doc"
+    ).read_bytes()
+    result = ConversionService(FakeOcrEngine(), settings).convert(InputDocument(data, "r.doc"))
+    assert result.format == "doc"
+    assert result.warnings[0].code == "LEGACY_DOC_CONVERTED"
+    assert "Rapport" in result.markdown and "12,4" in result.markdown
+
+
+def test_legacy_doc_disabled_is_rejected(settings: Settings) -> None:
+    data = (
+        Path(__file__).resolve().parents[1] / "fixtures/real/rapport_libreoffice.doc"
+    ).read_bytes()
+    off = settings.model_copy(update={"legacy_doc_enabled": False})
+    with pytest.raises(AppError) as exc:
+        ConversionService(FakeOcrEngine(), off).convert(InputDocument(data, "r.doc"))
+    assert exc.value.code == "UNSUPPORTED_FORMAT"
