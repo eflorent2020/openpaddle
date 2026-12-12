@@ -332,6 +332,100 @@ def _block_lines(
     return inside if squash("".join(inside)) == squash(content) else None
 
 
+def _overlap(a0: float, a1: float, b0: float, b1: float) -> float:
+    return min(a1, b1) - max(a0, b0)
+
+
+def _orphan_regions(
+    parsing: list[dict[str, Any]],
+    lines: list[list[float]],
+    ocr_texts: list[str],
+    scores: list[float],
+) -> list[tuple[int, dict[str, Any]]]:
+    """Recognized lines outside every layout block, grouped into regions.
+
+    The layout detector sometimes misses whole areas (a handwritten livret page got no block at
+    all, so its 26 recognized lines, the child's name included, vanished). Every such line is
+    kept, junk included: losing real text is worse than a few noisy lines. Returns
+    (insertion index in ``parsing``, pseudo-block) pairs in reading order.
+    """
+    bboxes = [_bbox(block) for block in parsing]
+    contents = [_text_of(block) for block in parsing]
+    orphans: list[int] = []
+    for index, (box, text) in enumerate(zip(lines, ocr_texts, strict=False)):
+        if not text.strip() or any(_center_inside(box, bb) for bb in bboxes):
+            continue
+        # already rendered by a block it overlaps (its centre just falls outside): skip
+        if any(
+            _overlap(box[0], box[2], bb[0], bb[2]) > 0
+            and _overlap(box[1], box[3], bb[1], bb[3]) > 0
+            and text.strip() in content
+            for bb, content in zip(bboxes, contents, strict=True)
+        ):
+            continue
+        orphans.append(index)
+    if not orphans:
+        return []
+
+    heights = sorted(lines[i][3] - lines[i][1] for i in orphans)
+    unit = max(heights[len(heights) // 2], 1.0)
+    parent = list(range(len(orphans)))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for a in range(len(orphans)):
+        for b in range(a + 1, len(orphans)):
+            la, lb = lines[orphans[a]], lines[orphans[b]]
+            vgap = -_overlap(la[1], la[3], lb[1], lb[3])
+            hgap = -_overlap(la[0], la[2], lb[0], lb[2])
+            if vgap <= 1.5 * unit and hgap <= unit:
+                parent[find(a)] = find(b)
+    groups: dict[int, list[int]] = {}
+    for k, index in enumerate(orphans):
+        groups.setdefault(find(k), []).append(index)
+
+    page_width = max(box[2] for box in lines)
+    regions: list[tuple[int, float, float, dict[str, Any]]] = []
+    for members in groups.values():
+        # reading order inside the region: rows by vertical position, left to right in a row
+        members.sort(key=lambda i: (lines[i][1] + lines[i][3]) / 2)
+        rows: list[list[int]] = []
+        for i in members:
+            cy = (lines[i][1] + lines[i][3]) / 2
+            if rows and lines[rows[-1][0]][1] <= cy <= lines[rows[-1][0]][3]:
+                rows[-1].append(i)
+            else:
+                rows.append([i])
+        ordered = [i for row in rows for i in sorted(row, key=lambda i: lines[i][0])]
+        x0 = min(lines[i][0] for i in ordered)
+        y0 = min(lines[i][1] for i in ordered)
+        x1 = max(lines[i][2] for i in ordered)
+        y1 = max(lines[i][3] for i in ordered)
+        # before the first block that follows the region: below it in the same column, or
+        # in a column to its right and not entirely above it (a page title is not "after")
+        position = len(parsing)
+        for k, bb in enumerate(bboxes):
+            below_same_column = _overlap(x0, x1, bb[0], bb[2]) > 0 and bb[1] >= y0
+            right_not_above = bb[0] >= x1 and bb[3] > y0
+            if below_same_column or right_not_above:
+                position = k
+                break
+        pseudo = {
+            "block_label": "_orphan_text",
+            "block_bbox": [x0, y0, x1, y1],
+            "lines": [ocr_texts[i].strip() for i in ordered],
+            "confidence": sum(scores[i] for i in ordered) / len(ordered) if scores else None,
+        }
+        column = x0 // (page_width / 2) if page_width > 0 else 0.0
+        regions.append((position, column, y0, pseudo))
+    regions.sort(key=lambda r: (r[0], r[1], r[2]))
+    return [(position, pseudo) for position, _, _, pseudo in regions]
+
+
 def adapt_page(
     res: Any,
     page_png: bytes | None,
@@ -404,8 +498,29 @@ def adapt_page(
         if segment:
             blocks.extend(build_list(segment))
 
-    for block in root.get("parsing_res_list", []):
+    parsing: list[dict[str, Any]] = list(root.get("parsing_res_list", []))
+    merged: list[dict[str, Any]] = []
+    orphan_regions = _orphan_regions(parsing, lines, ocr_texts, scores)
+    cursor = 0
+    for index, block in enumerate(parsing):
+        while cursor < len(orphan_regions) and orphan_regions[cursor][0] == index:
+            merged.append(orphan_regions[cursor][1])
+            cursor += 1
+        merged.append(block)
+    merged.extend(pseudo for _, pseudo in orphan_regions[cursor:])
+
+    for block in merged:
         label = str(block.get("block_label") or "")
+        if label == "_orphan_text":
+            # text the layout detector missed (handwriting, form fields): one line per line
+            flush_run()
+            meta = ir.BlockMeta(
+                source="ocr", page_number=page_number, confidence=block["confidence"]
+            )
+            blocks.append(
+                ir.Paragraph(meta=meta, inlines=ir.lines_to_inlines("\n".join(block["lines"])))
+            )
+            continue
         bbox = _bbox(block)
         content = _text_of(block)
         block_lines = content.split("\n")
