@@ -13,6 +13,7 @@
 #   5. Caddy site installed, `caddy validate` BEFORE `caddy reload` (the proxy serves other sites;
 #      on a validation failure our file is removed again and nothing is reloaded)
 #   6. public checks over HTTPS
+#   7. autodeploy: /usr/local/sbin/ocr-autodeploy + its timer, enabled once the checks above have passed
 set -euo pipefail
 
 REPO=${OCR_REPO:-eflorent2020/openpaddle}
@@ -51,11 +52,15 @@ log "2. files in $DIR (ref $REF)"
 install -d -m 0755 "$DIR" "$DIR/deploy/caddy"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-for file in docker-compose.yml docker-compose.prod.yml deploy/caddy/ocr.caddy; do
+for file in docker-compose.yml docker-compose.prod.yml deploy/caddy/ocr.caddy \
+        deploy/autodeploy.sh deploy/systemd/ocr-autodeploy.service deploy/systemd/ocr-autodeploy.timer; do
     curl -fsSL "$RAW/$file" -o "$tmp/$(basename "$file")" || die "cannot fetch $RAW/$file"
 done
 install -m 0644 "$tmp/docker-compose.yml" "$tmp/docker-compose.prod.yml" "$DIR/"
 install -m 0644 "$tmp/ocr.caddy" "$DIR/deploy/caddy/ocr.caddy"
+install -d -m 0755 "$DIR/deploy/systemd"
+install -m 0755 "$tmp/autodeploy.sh" "$DIR/deploy/autodeploy.sh"
+install -m 0644 "$tmp/ocr-autodeploy.service" "$tmp/ocr-autodeploy.timer" "$DIR/deploy/systemd/"
 
 if [ ! -f "$DIR/.env" ]; then
     pepper=$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')
@@ -152,6 +157,22 @@ for _ in $(seq 30); do
 done
 curl -fsS "https://$DOMAIN/healthz" && echo
 curl -fsS "https://$DOMAIN/readyz" && echo
+
+log "7. autodeploy (systemd)"
+install -m 0755 "$DIR/deploy/autodeploy.sh" /usr/local/sbin/ocr-autodeploy
+if ! cmp -s "$DIR/deploy/systemd/ocr-autodeploy.service" /etc/systemd/system/ocr-autodeploy.service \
+        || ! cmp -s "$DIR/deploy/systemd/ocr-autodeploy.timer" /etc/systemd/system/ocr-autodeploy.timer; then
+    install -m 0644 "$DIR/deploy/systemd/ocr-autodeploy.service" "$DIR/deploy/systemd/ocr-autodeploy.timer" \
+        /etc/systemd/system/
+    systemctl daemon-reload
+    echo "units installed"
+fi
+systemctl enable --now ocr-autodeploy.timer
+if grep -qE '^OCR_IMAGE=.*:[0-9]' .env; then
+    echo "note: .env pins a version, so the timer will find nothing new. Set OCR_IMAGE to :main to follow CI."
+else
+    echo "following: $(grep -m1 '^OCR_IMAGE=' .env)"
+fi
 cat <<EOF
 
 Deployed $IMAGE at https://$DOMAIN
