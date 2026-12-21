@@ -8,11 +8,10 @@ from pydantic import ValidationError
 from app.core.config import Settings
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-PEPPER = "p" * 32  # minimum length outside development
 
 
 def make(**overrides: object) -> Settings:
-    base: dict[str, object] = {"_env_file": None, "api_key_pepper": PEPPER}
+    base: dict[str, object] = {"_env_file": None}
     base.update(overrides)
     return Settings(**base)  # type: ignore[arg-type]
 
@@ -39,28 +38,30 @@ def test_assumed_defaults() -> None:
     assert s.max_upload_bytes == 25 * 1024 * 1024
 
 
-def test_pepper_required_outside_development() -> None:
-    with pytest.raises(ValidationError, match="API_KEY_PEPPER"):
-        Settings(_env_file=None, app_env="production")
-    with pytest.raises(ValidationError, match="at least 32 characters"):
-        Settings(_env_file=None, app_env="production", api_key_pepper="short")
-    s = Settings(_env_file=None, app_env="production", api_key_pepper=PEPPER)
-    assert s.app_env == "production"
-    # development tolerates a short or empty pepper
-    assert Settings(_env_file=None, app_env="development").app_env == "development"
+def test_auth_defaults_follow_design() -> None:
+    """e-actes.app DESIGN.md: issuer, resource -> scope, client, roles; JWKS derived."""
+    s = make()
+    assert s.auth_issuer == "https://api.e-actes.app"
+    assert s.auth_jwks_url == "https://api.e-actes.app/.well-known/jwks.json"
+    assert s.auth_resource == "https://ocr.e-actes.app"
+    assert s.auth_client_id == "eactes-desktop"
+    assert s.auth_scope == "ocr:convert"
+    assert s.auth_roles == ["CUSTOMER", "FREEBIE"]
+    local = make(auth_issuer="http://localhost:8085/api")
+    assert local.auth_jwks_url == "http://localhost:8085/api/.well-known/jwks.json"
+    explicit = make(auth_jwks_url="http://jwks.test/keys.json")
+    assert explicit.auth_jwks_url == "http://jwks.test/keys.json"
 
 
-def test_pepper_is_secret() -> None:
-    s = make(api_key_pepper="SUPER-SECRET-PEPPER-VALUE-0123456789")
-    assert "SUPER-SECRET" not in repr(s)
-    assert "SUPER-SECRET" not in str(s.model_dump())
-    assert s.api_key_pepper.get_secret_value().startswith("SUPER-SECRET")
+def test_auth_roles_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AUTH_ROLES", "CUSTOMER, FREEBIE")
+    assert make().auth_roles == ["CUSTOMER", "FREEBIE"]
 
 
 def test_validation_errors_hide_inputs() -> None:
     with pytest.raises(ValidationError) as exc_info:
-        Settings(_env_file=None, app_env="production", api_key_pepper="leaky-pepper")
-    assert "leaky-pepper" not in str(exc_info.value)
+        make(ocr_device="leaky-device-value")
+    assert "leaky-device-value" not in str(exc_info.value)
 
 
 def test_csv_lists_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -73,20 +74,20 @@ def test_csv_lists_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_empty_env_values_mean_default(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in ("CORS_ORIGINS", "REGISTRATION_ENABLED", "DOCS_ENABLED", "OCR_PRELOAD_LANGUAGES"):
+    for name in ("CORS_ORIGINS", "DOCS_ENABLED", "OCR_PRELOAD_LANGUAGES", "AUTH_JWKS_URL"):
         monkeypatch.setenv(name, "")
     s = make()
     assert s.cors_origins == []
-    assert s.registration_enabled is None
     assert s.docs_enabled is None
     assert s.ocr_preload_languages == ["fr"]
+    assert s.auth_jwks_url == "https://api.e-actes.app/.well-known/jwks.json"
 
 
 def test_env_example_loads_with_documented_defaults() -> None:
     s = Settings(_env_file=PROJECT_ROOT / ".env.example")
     assert s.app_env == "development"
     assert s.cors_origins == []
-    assert s.is_registration_enabled is True
+    assert s.auth_issuer == "https://api.e-actes.app"
     assert s.ocr_languages[:2] == ["fr", "en"]
     assert s.ocr_default_language == "fr"
     assert s.ocr_preload_languages == ["fr"]
@@ -127,12 +128,9 @@ def test_device_validation() -> None:
         make(ocr_device="tpu")
 
 
-def test_registration_and_docs_resolution() -> None:
-    assert make(app_env="development").is_registration_enabled is True
-    prod = make(app_env="production")
-    assert prod.is_registration_enabled is False
-    assert prod.is_docs_enabled is False
-    assert make(app_env="production", registration_enabled=True).is_registration_enabled is True
+def test_docs_resolution() -> None:
+    assert make(app_env="development").is_docs_enabled is True
+    assert make(app_env="production").is_docs_enabled is False
     assert make(app_env="development", docs_enabled=False).is_docs_enabled is False
 
 
@@ -151,19 +149,6 @@ def test_log_level_normalization() -> None:
     assert make(log_level="debug").log_level == "DEBUG"
     with pytest.raises(ValidationError, match="log_level"):
         make(log_level="verbose")
-
-
-@pytest.mark.parametrize("prefix", ["ocr_", "acme2_", "ab_"])
-def test_api_key_prefix_valid(prefix: str) -> None:
-    assert make(api_key_prefix=prefix).api_key_prefix == prefix
-
-
-@pytest.mark.parametrize(
-    "prefix", ["", "ocr", "OCR_", "a_", "1ab_", "a b_", "ocr__", "o-cr_", "a" * 17 + "_"]
-)
-def test_api_key_prefix_invalid(prefix: str) -> None:
-    with pytest.raises(ValidationError, match="API_KEY_PREFIX"):
-        make(api_key_prefix=prefix)
 
 
 def test_classifier_settings_match_architecture() -> None:
@@ -205,8 +190,8 @@ def test_consistency_warning_logged_at_startup(caplog: pytest.LogCaptureFixture)
 
 
 def test_env_example_has_no_inline_comment_after_empty_value() -> None:
-    """Docker Compose reads `KEY=   # note` as the value "# note": an unset API_KEY_PEPPER
-    would silently become the comment text (long enough to pass validation)."""
+    """Docker Compose reads `KEY=   # note` as the value "# note": an unset variable
+    would silently become the comment text instead of falling back to its default."""
     import re
     from pathlib import Path
 

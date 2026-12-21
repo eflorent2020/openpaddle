@@ -36,12 +36,9 @@ LEGACY = ["docm", *(["doc", "odt"] if shutil.which("soffice") else [])]
 def test_openapi_operation_ids(client: TestClient) -> None:
     spec = client.app.openapi()
     expected = {
-        ("/v1/users", "post"): "registerUser",
         ("/v1/me", "get"): "getCurrentUser",
-        ("/v1/keys", "get"): "listKeys",
-        ("/v1/keys", "post"): "createKey",
-        ("/v1/keys/{key_id}", "delete"): "revokeKey",
         ("/v1/convert", "post"): "convertDocument",
+        ("/v1/usage", "get"): "getUsage",
         ("/v1/capabilities", "get"): "getCapabilities",
         ("/healthz", "get"): "healthz",
         ("/readyz", "get"): "readyz",

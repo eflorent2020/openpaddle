@@ -26,9 +26,6 @@ def error_responses(*codes: str) -> dict[int | str, dict[str, Any]]:
 
 
 AUTH_ERRORS = (
-    "API_KEY_MISSING",
-    "API_KEY_INVALID",
-    "API_KEY_EXPIRED",
-    "API_KEY_REVOKED",
-    "USER_INACTIVE",
+    "INVALID_TOKEN",
+    "INSUFFICIENT_SCOPE",
 )

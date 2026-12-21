@@ -9,6 +9,8 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies import require_auth
 from app.api.openapi_helpers import AUTH_ERRORS, error_responses
+from app.core.config import Settings
+from app.core.dpop import AuthPrincipal
 from app.core.exceptions import AppError
 from app.db.session import get_session
 from app.schemas.usage import (
@@ -20,7 +22,6 @@ from app.schemas.usage import (
     UsageTotals,
 )
 from app.services import usage_service
-from app.services.api_key_service import AuthContext
 
 router = APIRouter(tags=["usage"])
 
@@ -46,9 +47,10 @@ def get_usage(
     date_to: str | None = Query(default=None, alias="to"),
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
-    auth: AuthContext = Depends(require_auth),
+    auth: AuthPrincipal = Depends(require_auth),
     session: Session = Depends(get_session),
 ) -> UsageResponse:
+    settings: Settings = request.app.state.settings
     today = datetime.now(UTC).date()
     to = _parse_date(date_to, "to") or today
     frm = _parse_date(date_from, "from") or (to - timedelta(days=29))
@@ -57,10 +59,10 @@ def get_usage(
     if (to - frm).days > 366:
         raise AppError("INVALID_REQUEST", "Date range too large (max 366 days).")
 
-    totals = usage_service.totals(session, auth.user_id)
-    used = usage_service.credits_this_month(session, auth.user_id)
-    limit_value = auth.monthly_credit_limit
-    items, total = usage_service.recent(session, auth.user_id, limit, offset)
+    totals = usage_service.totals(session, auth.sub)
+    used = usage_service.credits_this_month(session, auth.sub)
+    limit_value = settings.usage_monthly_credit_limit
+    items, total = usage_service.recent(session, auth.sub, limit, offset)
     return UsageResponse(
         totals=UsageTotals(**totals),
         month=MonthUsage(
@@ -69,7 +71,7 @@ def get_usage(
             monthly_credit_limit=limit_value,
             credits_remaining=max(0, limit_value - used) if limit_value > 0 else None,
         ),
-        per_day=[DayUsage(**row) for row in usage_service.per_day(session, auth.user_id, frm, to)],
+        per_day=[DayUsage(**row) for row in usage_service.per_day(session, auth.sub, frm, to)],
         recent_requests=RecentRequests(
             items=[
                 UsageRecordInfo(

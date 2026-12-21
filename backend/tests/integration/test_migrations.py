@@ -21,7 +21,11 @@ def test_upgrade_head_creates_schema(tmp_path: Path) -> None:
     command.upgrade(alembic_config(db), "head")
     engine = create_engine(f"sqlite:///{db}")
     tables = set(inspect(engine).get_table_names())
-    assert {"users", "api_keys", "usage_records", "alembic_version"} <= tables
+    # identity lives in e-actes.app (DESIGN.md §2): no local users or api_keys
+    assert tables == {"usage_records", "alembic_version"}
+    columns = {c["name"] for c in inspect(engine).get_columns("usage_records")}
+    assert "device_id" in columns and "api_key_id" not in columns
+    assert inspect(engine).get_foreign_keys("usage_records") == []
     engine.dispose()
 
 
@@ -47,11 +51,8 @@ def test_credits_are_integer_columns(tmp_path: Path) -> None:
     db = tmp_path / "types.db"
     command.upgrade(alembic_config(db), "head")
     engine = create_engine(f"sqlite:///{db}")
-    inspector = inspect(engine)
-    usage = {c["name"]: c["type"] for c in inspector.get_columns("usage_records")}
-    users = {c["name"]: c["type"] for c in inspector.get_columns("users")}
+    usage = {c["name"]: c["type"] for c in inspect(engine).get_columns("usage_records")}
     assert isinstance(usage["credits"], Integer)
-    assert isinstance(users["monthly_credit_limit"], Integer)
     engine.dispose()
 
 
@@ -89,11 +90,57 @@ def test_integer_credits_migration_rounds_up(tmp_path: Path) -> None:
         )
     engine.dispose()
 
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "c1b453e6dfd9")
     engine = create_engine(f"sqlite:///{db}")
     with engine.connect() as conn:
         credits = conn.execute(text("SELECT credits FROM usage_records ORDER BY id")).scalars()
         assert list(credits) == [3, 3]
         limits = conn.execute(text("SELECT monthly_credit_limit FROM users ORDER BY id")).scalars()
         assert list(limits) == [11, None]
+    engine.dispose()
+
+
+def test_dpop_migration_keeps_history(tmp_path: Path) -> None:
+    """The identity switch keeps usage history: rows survive, api_key_id -> device_id,
+    the local users/api_keys tables go (their ids are legacy, not e-actes sub/sid)."""
+    db = tmp_path / "history.db"
+    cfg = alembic_config(db)
+    command.upgrade(cfg, "c1b453e6dfd9")
+    engine = create_engine(f"sqlite:///{db}")
+    now = "2026-12-10 00:00:00"
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO users (id, email, is_active, created_at, updated_at) "
+                "VALUES ('u1', 'a@b.test', 1, :now, :now)"
+            ),
+            {"now": now},
+        )
+        conn.execute(
+            text(
+                "INSERT INTO api_keys (id, user_id, name, key_prefix, key_hash, is_active, "
+                "created_at) VALUES ('k1', 'u1', 'k', 'pub', 'h', 1, :now)"
+            ),
+            {"now": now},
+        )
+        conn.execute(
+            text(
+                "INSERT INTO usage_records (id, request_id, user_id, api_key_id, status, "
+                "input_format, bytes_in, page_count, native_pages, ocr_pages, credits, "
+                "processing_time_ms, created_at) VALUES "
+                "('r1', 'q1', 'u1', 'k1', 'completed', 'pdf', 1, 1, 1, 0, 3, 1, :now)"
+            ),
+            {"now": now},
+        )
+    engine.dispose()
+
+    command.upgrade(cfg, "head")
+    engine = create_engine(f"sqlite:///{db}")
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text("SELECT request_id, user_id, device_id, credits FROM usage_records")
+        ).all()
+    assert rows == [("q1", "u1", "k1", 3)]
+    tables = set(inspect(engine).get_table_names())
+    assert not {"users", "api_keys"} & tables
     engine.dispose()

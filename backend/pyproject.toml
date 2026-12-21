@@ -19,6 +19,7 @@ dependencies = [
     "SQLAlchemy==2.1.10",
     "alembic==1.20.1",
     "anyio==4.16.0",
+    "PyJWT[crypto]==2.15.1",  # ES256 access tokens + DPoP proofs (e-actes.app DESIGN.md §2)
     "python-docx==1.2.0",
     "lxml==6.2.1",
     "pdfplumber==0.11.11",
@@ -83,7 +84,7 @@ addopts = "-m 'not paddle and not e2e' --strict-markers"
 markers = [
     "paddle: opt-in tests running real PP-StructureV3 (pytest -m paddle; needs models)",
     "fake_ocr: run the app with a fake-worker OCR pool (default: OCR_ENGINE=none)",
-    "e2e: tests against a running deployment (pytest -m e2e; needs OCR_E2E_URL + OCR_E2E_KEY)",
+    "e2e: tests against a running deployment (pytest -m e2e; needs OCR_E2E_URL + OCR_E2E_EMAIL + OCR_E2E_PASSWORD, optional OCR_E2E_API)",
 ]
 
 [tool.coverage.run]

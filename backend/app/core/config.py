@@ -1,7 +1,8 @@
 """Application settings (pydantic-settings). Single source: PROMPT §8 / ARCHITECTURE §11.
 
 Every variable is overridable via environment or `.env`. Validation covers ranges, enums,
-the language allowlist, the pepper requirement outside development and the DATABASE_URL scheme.
+the language allowlist and the DATABASE_URL scheme. Auth follows e-actes.app/DESIGN.md §2:
+the API is the identity provider, this service verifies its DPoP-bound ES256 tokens.
 """
 
 from __future__ import annotations
@@ -10,15 +11,12 @@ import re
 from functools import lru_cache
 from typing import Annotated, Literal
 
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 _LOG_LEVELS = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
 _DEVICE_RE = re.compile(r"^(cpu|gpu(:\d+)?)$")
 _LANG_CODE_RE = re.compile(r"^[a-z]{2,3}([-_][a-z0-9]+)*$")  # zh-tw, rs_latin, chinese_cht
-_MIN_PEPPER_LENGTH = 32
-# Keys are parsed positionally after this prefix (ARCHITECTURE §8): lowercase, ends with `_`.
-_API_KEY_PREFIX_RE = re.compile(r"^[a-z][a-z0-9]{1,15}_$")
 
 # Env-sourced list fields arrive as comma-separated strings. NoDecode stops pydantic-settings
 # from JSON-decoding them first (which rejects "en,fr" and ""), so `_csv_lists` sees the raw value.
@@ -40,7 +38,7 @@ class Settings(BaseSettings):
         case_sensitive=False,
         # `KEY=` (empty, as in .env.example) means "unset -> use the default", not "".
         env_ignore_empty=True,
-        # Validation errors must not echo inputs: they would print API_KEY_PEPPER.
+        # Validation errors must not echo inputs.
         hide_input_in_errors=True,
     )
 
@@ -54,11 +52,13 @@ class Settings(BaseSettings):
     # --- database ---
     database_url: str = "sqlite:///./data/app.db"
 
-    # --- auth ---
-    api_key_prefix: str = "ocr_"  # fixed per deployment: changing it breaks existing keys
-    max_api_keys_per_user: int = Field(default=20, ge=1)  # active keys; POST /v1/keys cap
-    api_key_pepper: SecretStr = SecretStr("")  # never printed by repr/logs
-    registration_enabled: bool | None = None  # None -> env-dependent (dev true / prod false)
+    # --- auth (e-actes.app DESIGN.md §2: DPoP-bound ES256 access tokens) ---
+    auth_issuer: str = "https://api.e-actes.app"
+    auth_jwks_url: str = ""  # empty -> {auth_issuer}/.well-known/jwks.json
+    auth_resource: str = "https://ocr.e-actes.app"  # the audience a token must carry
+    auth_client_id: str = "eactes-desktop"
+    auth_scope: str = "ocr:convert"
+    auth_roles: CsvList = Field(default_factory=lambda: ["CUSTOMER", "FREEBIE"])
     docs_enabled: bool | None = None  # None -> env-dependent
     cors_origins: CsvList = Field(default_factory=list)
 
@@ -145,7 +145,9 @@ class Settings(BaseSettings):
     usage_monthly_credit_limit: int = Field(default=0, ge=0)  # credits are integers; 0 = unlimited
 
     # --- validators ---
-    @field_validator("cors_origins", "ocr_languages", "ocr_preload_languages", mode="before")
+    @field_validator(
+        "cors_origins", "ocr_languages", "ocr_preload_languages", "auth_roles", mode="before"
+    )
     @classmethod
     def _csv_lists(cls, value: object) -> object:
         return _split_csv(value)
@@ -172,16 +174,6 @@ class Settings(BaseSettings):
             raise ValueError(f"log_level must be one of {sorted(_LOG_LEVELS)}")
         return upper
 
-    @field_validator("api_key_prefix")
-    @classmethod
-    def _api_key_prefix(cls, value: str) -> str:
-        if not _API_KEY_PREFIX_RE.match(value):
-            raise ValueError(
-                "API_KEY_PREFIX must match ^[a-z][a-z0-9]{1,15}_$ (e.g. 'ocr_'); keys are "
-                "parsed positionally after it"
-            )
-        return value
-
     @field_validator("database_url")
     @classmethod
     def _db_scheme(cls, value: str) -> str:
@@ -198,14 +190,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _consistency(self) -> Settings:
-        if self.app_env != "development":
-            if not self.api_key_pepper.get_secret_value():
-                raise ValueError("API_KEY_PEPPER is required outside development")
-            if len(self.api_key_pepper.get_secret_value()) < _MIN_PEPPER_LENGTH:
-                raise ValueError(
-                    f"API_KEY_PEPPER must be at least {_MIN_PEPPER_LENGTH} characters "
-                    "outside development"
-                )
+        if not self.auth_jwks_url:
+            self.auth_jwks_url = self.auth_issuer.rstrip("/") + "/.well-known/jwks.json"
         if self.ocr_default_language not in self.ocr_languages:
             raise ValueError("OCR_DEFAULT_LANGUAGE must be part of OCR_LANGUAGES")
         if not self.ocr_preload_languages:
@@ -228,12 +214,6 @@ class Settings(BaseSettings):
         return warnings
 
     # --- resolved flags ---
-    @property
-    def is_registration_enabled(self) -> bool:
-        if self.registration_enabled is None:
-            return self.app_env == "development"
-        return self.registration_enabled
-
     @property
     def is_docs_enabled(self) -> bool:
         if self.docs_enabled is None:

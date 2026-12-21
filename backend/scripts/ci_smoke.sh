@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # Smoke test of a built image (CI, before any push; also runnable locally):
 #   scripts/ci_smoke.sh ocr-api:cpu
+# Needs python3 with pyjwt[crypto] on the host: scripts/smoke_auth.py is the fake issuer
+# (e-actes.app DESIGN.md §1/§2) that mints the DPoP-bound token and the per-request proofs.
 # 1. the OCR stack imports inside the image (system libraries present: libGL, libgomp, glib);
-# 2. native-only server (OCR_ENGINE=none): migrations ran, /readyz is ready, register a user and
-#    convert a DOCX with curl through both transports, then .doc/.odt (LibreOffice) and .docm;
+# 2. native-only server (OCR_ENGINE=none): migrations ran, /readyz is ready, a token from the
+#    local fake issuer converts a DOCX with curl through both transports, then .doc/.odt
+#    (LibreOffice) and .docm;
 # 3. paddle engine without models: the pool fails fast with the download-models hint and never
 #    downloads anything (CI has no models; workers must not fetch them).
 set -euo pipefail
@@ -13,9 +16,12 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 DOCX="$ROOT/tests/fixtures/real/rapport_libreoffice.docx"
 PORT=${SMOKE_PORT:-18000}
 NAME=ocr-smoke-$$
-PEPPER=$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')
+KEYS=""
+JWKS_PID=""
 
 cleanup() {
+    if [ -n "$JWKS_PID" ]; then kill "$JWKS_PID" 2>/dev/null || true; fi
+    if [ -n "$KEYS" ]; then rm -f "$KEYS"; fi
     for container in "$NAME" "$NAME-paddle"; do
         if docker inspect "$container" >/dev/null 2>&1; then
             if [ "${SMOKE_FAILED:-0}" = 1 ]; then
@@ -42,15 +48,30 @@ docker run --rm --entrypoint python "$IMAGE" -c \
     "import cv2, paddle, paddleocr; print('cv2', cv2.__version__, 'paddle', paddle.__version__)" \
     || fail "OCR stack does not import"
 
-echo "== 2. native-only server"
+echo "== 2. native-only server (fake issuer, DPoP auth)"
+# Local fake issuer: a JWKS on a free port, an access token bound to the client key, and a
+# fresh proof per request (a jti serves once). The container fetches the JWKS through
+# host.docker.internal (host-gateway); AUTH_ISSUER keeps its default.
+KEYS=$(mktemp)
+python3 "$ROOT/scripts/smoke_auth.py" keygen --out "$KEYS" || fail "keygen"
+JWKS_PORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("", 0)); print(s.getsockname()[1]); s.close()')
+python3 "$ROOT/scripts/smoke_auth.py" serve-jwks --keys "$KEYS" --port "$JWKS_PORT" &
+JWKS_PID=$!
+wait_ready "http://127.0.0.1:$JWKS_PORT/.well-known/jwks.json" 15 || fail "fake issuer JWKS"
 docker run -d --name "$NAME" -p "127.0.0.1:$PORT:8000" \
-    -e APP_ENV=development -e API_KEY_PEPPER="$PEPPER" -e OCR_ENGINE=none -e LOG_FORMAT=text \
+    --add-host=host.docker.internal:host-gateway \
+    -e APP_ENV=development -e OCR_ENGINE=none -e LOG_FORMAT=text \
+    -e AUTH_JWKS_URL="http://host.docker.internal:$JWKS_PORT/.well-known/jwks.json" \
     "$IMAGE" >/dev/null
 wait_ready "http://127.0.0.1:$PORT/readyz" 90 || fail "/readyz never became ready"
-KEY=$(curl -sf -X POST "http://127.0.0.1:$PORT/v1/users" -H 'Content-Type: application/json' \
-    -d '{"email": "smoke@example.com"}' | python3 -c 'import json, sys; print(json.load(sys.stdin)["api_key"]["key"])') \
-    || fail "registration"
-multipart=$(curl -sf -X POST "http://127.0.0.1:$PORT/v1/convert" -H "Authorization: Bearer $KEY" \
+TOKEN=$(python3 "$ROOT/scripts/smoke_auth.py" token --keys "$KEYS") || fail "token mint"
+CONVERT_URL="http://127.0.0.1:$PORT/v1/convert"
+dpop() {  # a fresh proof for every curl: htu is the external URL, no query (DESIGN.md §2.5)
+    python3 "$ROOT/scripts/smoke_auth.py" proof --keys "$KEYS" \
+        --htm POST --htu "$CONVERT_URL" --token "$TOKEN"
+}
+multipart=$(curl -sf -X POST "$CONVERT_URL" \
+    -H "Authorization: DPoP $TOKEN" -H "DPoP: $(dpop)" \
     -F "file=@$DOCX") || fail "multipart convert"
 echo "$multipart" | python3 -c '
 import json, sys
@@ -61,8 +82,9 @@ assert "Rapport" in body["markdown"], body["markdown"][:200]
 print("multipart DOCX:", body["usage"])' || fail "multipart result"
 b64=$(base64 -w0 "$DOCX")
 headers=$(mktemp)
-curl -sf -D "$headers" -o /dev/null -X POST "http://127.0.0.1:$PORT/v1/convert" \
-    -H "Authorization: Bearer $KEY" -H 'Accept: text/markdown' -H 'Content-Type: application/json' \
+curl -sf -D "$headers" -o /dev/null -X POST "$CONVERT_URL" \
+    -H "Authorization: DPoP $TOKEN" -H "DPoP: $(dpop)" \
+    -H 'Accept: text/markdown' -H 'Content-Type: application/json' \
     -d "{\"file\": {\"content\": \"$b64\", \"filename\": \"r.docx\"}}" || fail "base64 convert"
 if ! grep -qi '^x-request-id:' "$headers" || ! grep -qi '^x-credits:' "$headers"; then
     fail "usage headers"
@@ -72,7 +94,8 @@ echo "base64 DOCX (text/markdown): headers ok"
 for spec in "rapport_libreoffice.doc:doc:LEGACY_DOC_CONVERTED" \
     "rapport_libreoffice.odt:odt:ODT_CONVERTED" "rapport_macro.docm:docm:MACROS_REMOVED"; do
     IFS=: read -r file kind code <<< "$spec"
-    out=$(curl -sf -X POST "http://127.0.0.1:$PORT/v1/convert" -H "Authorization: Bearer $KEY" \
+    out=$(curl -sf -X POST "$CONVERT_URL" \
+        -H "Authorization: DPoP $TOKEN" -H "DPoP: $(dpop)" \
         -F "file=@$ROOT/tests/fixtures/real/$file") || fail ".$kind convert"
     echo "$out" | KIND="$kind" CODE="$code" python3 -c '
 import json, os, sys
@@ -85,7 +108,7 @@ done
 
 echo "== 3. paddle engine without models fails fast"
 docker run -d --name "$NAME-paddle" -p "127.0.0.1:$((PORT + 1)):8000" \
-    -e APP_ENV=development -e API_KEY_PEPPER="$PEPPER" -e LOG_FORMAT=text "$IMAGE" >/dev/null
+    -e APP_ENV=development -e LOG_FORMAT=text "$IMAGE" >/dev/null
 state=""
 for _ in $(seq 90); do
     state=$(curl -s "http://127.0.0.1:$((PORT + 1))/readyz" \

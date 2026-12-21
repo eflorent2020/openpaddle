@@ -22,8 +22,9 @@ from starlette.middleware.cors import CORSMiddleware
 
 from app.api.errors import register_error_handlers
 from app.api.middleware import RequestIDMiddleware
-from app.api.routes import convert, keys, meta, usage, users
+from app.api.routes import convert, me, meta, usage
 from app.core.config import Settings, get_settings
+from app.core.dpop import DpopAuthenticator
 from app.core.logging import configure_logging, get_logger
 from app.db.session import create_db_engine, create_session_factory
 from app.engines.pool import OcrWorkerPool, PoolConfig
@@ -85,7 +86,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(
         title="Document-to-Markdown API",
         version="0.1.0",
-        description="Convert DOCX, PDF and images to GitHub-Flavored Markdown.",
+        description="Convert DOCX, PDF and images to GitHub-Flavored Markdown. Auth: e-actes.app "
+        "DPoP-bound ES256 access tokens (DESIGN.md §2) — headers `Authorization: DPoP <token>` "
+        "and `DPoP: <proof>`, scope `ocr:convert`.",
         docs_url="/docs" if resolved.is_docs_enabled else None,
         redoc_url="/redoc" if resolved.is_docs_enabled else None,
         lifespan=lifespan,
@@ -100,10 +103,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             expose_headers=CORS_EXPOSE_HEADERS,
         )
     app.state.settings = resolved  # also set before startup (tests, tooling)
+    # Offline token verification (e-actes.app DESIGN.md §2); no fetch until first request.
+    app.state.dpop_auth = DpopAuthenticator.from_settings(resolved)
     register_error_handlers(app)
     app.include_router(meta.router)
-    app.include_router(users.router)
-    app.include_router(keys.router)
+    app.include_router(me.router)
     app.include_router(convert.router)
     app.include_router(usage.router)
     return app

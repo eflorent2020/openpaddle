@@ -1,7 +1,8 @@
 # Document-to-Markdown API
 
 Convert **DOCX, PDF and images** (JPEG, PNG, BMP, TIFF incl. multi-page, WebP) to
-**GitHub-Flavored Markdown** through a synchronous REST API authenticated with API keys.
+**GitHub-Flavored Markdown** through a synchronous REST API authenticated with
+DPoP-bound e-actes access tokens (ES256 JWTs, verified offline).
 
 - DOCX is read natively: headings, lists, tables, links, footnotes, images.
 - Legacy Word `.doc` (97-2003) and OpenDocument `.odt` are converted to DOCX by a headless
@@ -33,7 +34,7 @@ Design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · Engine notes:
 4. [Configuration](#configuration)
 5. [Docker: CPU and GPU](#docker-cpu-and-gpu)
 6. [Database and migrations](#database-and-migrations)
-7. [Users and API keys](#users-and-api-keys)
+7. [Authentication (e-actes tokens)](#authentication-e-actes-tokens)
 8. [Converting documents](#converting-documents)
 9. [Client snippets (Python, TypeScript)](#client-snippets)
 10. [Response format](#response-format)
@@ -50,7 +51,7 @@ Design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · Engine notes:
 
 ```
 HTTP (FastAPI, uvicorn --workers 1)
-  auth (API key, HMAC) → rate limit → streaming ingest (size-limited) → quota pre-check
+  auth (e-actes DPoP token, offline ES256) → rate limit → streaming ingest (size-limited) → quota pre-check
         │
         ▼
 ConversionService (pure, synchronous, runs off the event loop)
@@ -70,19 +71,19 @@ watchdog kill on timeout, respawn with backoff, readiness states. Paddle lives o
   Markdown rules (escaping, tables, links, footnotes) are identical whatever the source.
 - **OCR is isolated.** Each worker process holds the models (several GB of memory). A stuck page is
   killed and the worker respawned; the API process never imports paddle.
-- **No DB transaction during conversion.** Authentication and usage recording are short,
-  separate transactions.
+- **No DB transaction during conversion.** Authentication is offline (no DB at all);
+  usage recording is a short transaction after processing.
 - **SQLite (WAL) now, PostgreSQL-ready** (portable SQLAlchemy 2, Alembic migrations).
 
 ## Quick start (Docker)
 
-Verified from a clean checkout (Phase 8 gate): register → convert a DOCX, a text PDF and a
-scanned PDF with curl.
+Verified from a clean checkout (CI smoke): convert a DOCX, a text PDF and a scanned PDF
+with curl, using tokens minted by a fake issuer.
 
 ```bash
 cp .env.example .env
-# Set a pepper (>= 32 chars) — it signs every API key:
-python3 -c "import secrets; print(secrets.token_urlsafe(48))"   # paste into API_KEY_PEPPER
+# Auth: tokens are issued by the e-actes API (AUTH_ISSUER, default https://api.e-actes.app).
+# Against a local e-actes stack, set AUTH_ISSUER=http://localhost:8085/api in .env.
 # Optional: fewer OCR languages = fewer models to download (default: 15 languages)
 #   OCR_LANGUAGES=fr,en
 docker compose up --build -d          # profile from COMPOSE_PROFILES in .env (cpu)
@@ -96,7 +97,7 @@ curl http://localhost:8000/readyz     # -> "ocr_pool": "ok" (the pool recovers b
 Native conversions (DOCX, PDFs with a text layer) work before the models are downloaded. OCR
 requests return `503 SERVER_BUSY` ("OCR is temporarily unavailable") until then.
 
-Then [create a user](#users-and-api-keys) and [convert](#converting-documents).
+Then [get a token](#authentication-e-actes-tokens) and [convert](#converting-documents).
 
 ## Quick start (development)
 
@@ -121,9 +122,12 @@ the process with a readable message. The ones you are most likely to change:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `APP_ENV` | `development` | `production` requires `API_KEY_PEPPER` and turns off registration and docs by default |
-| `API_KEY_PEPPER` | — | HMAC secret for API keys, **≥ 32 chars outside development**. Changing it invalidates every key |
-| `REGISTRATION_ENABLED` | dev: true, prod: false | public `POST /v1/users` |
+| `APP_ENV` | `development` | `production` turns off docs by default |
+| `AUTH_ISSUER` | `https://api.e-actes.app` | the e-actes API that issues tokens; local stack: `http://localhost:8085/api` |
+| `AUTH_JWKS_URL` | `{issuer}/.well-known/jwks.json` | where the ES256 verification keys are fetched (empty = derived from the issuer) |
+| `AUTH_RESOURCE` | `https://ocr.e-actes.app` | the audience (`aud`) a token must carry |
+| `AUTH_CLIENT_ID` / `AUTH_SCOPE` | `eactes-desktop` / `ocr:convert` | required token client and scope |
+| `AUTH_ROLES` | `CUSTOMER,FREEBIE` | the account needs one of these roles |
 | `DOCS_ENABLED` | dev: true, prod: false | Swagger UI `/docs`, ReDoc `/redoc` |
 | `CORS_ORIGINS` | empty (off) | comma-separated allowlist |
 | `DATABASE_URL` | `sqlite:///./data/app.db` | SQLite (local disk) or PostgreSQL |
@@ -139,10 +143,9 @@ the process with a readable message. The ones you are most likely to change:
 | `OCR_DEFAULT_LANGUAGE` | `fr` | Latin model, also reads English (use it for mixed FR/EN) |
 | `OCR_ENABLE_TABLES` / `_FORMULA` / `_ORIENTATION` / `_UNWARPING` | true / false / false / false | OCR sub-modules (server-side; clients can only turn them off) |
 | `NATIVE_MAX_CONCURRENCY` | 4 | concurrent CPU-bound native conversions |
-| `RATE_LIMIT_ENABLED` / `_REQUESTS` / `_WINDOW_SECONDS` | true / 60 / 60 | per-key window |
+| `RATE_LIMIT_ENABLED` / `_REQUESTS` / `_WINDOW_SECONDS` | true / 60 / 60 | per-account window |
 | `CREDIT_PER_OCR_PAGE` / `CREDIT_PER_NATIVE_PAGE` | 1.0 / 0.1 | credits per request = ceil(sum) |
-| `USAGE_MONTHLY_CREDIT_LIMIT` | 0 (unlimited) | default monthly quota (a per-user override is possible) |
-| `MAX_API_KEYS_PER_USER` | 20 | usable keys per user |
+| `USAGE_MONTHLY_CREDIT_LIMIT` | 0 (unlimited) | monthly quota, one global setting (no per-user override) |
 | `LEGACY_DOC_ENABLED` / `LEGACY_DOC_TIMEOUT_SECONDS` | true / 60 | accept `.doc` and `.odt` through LibreOffice (needs `soffice`, present in the image); conversion deadline |
 | `OCR_LOW_CONFIDENCE_THRESHOLD` | 0.80 | OCR pages below this mean confidence get an `OCR_LOW_CONFIDENCE` warning (0 = off) |
 
@@ -188,62 +191,77 @@ A test fails when the models and the migrations drift apart. For PostgreSQL, set
 `DATABASE_URL=postgresql+psycopg://…` and install a driver. SQLite must be on a local disk,
 because WAL needs POSIX locks.
 
-## Users and API keys
+## Authentication (e-actes tokens)
 
-Keys look like `ocr_<8 hex>_<secret>`. Only the prefix and an HMAC of the key are stored, so
-**the plaintext is shown exactly once**. Send it as `Authorization: Bearer <key>`.
+This service has **no local users or keys**. The e-actes API
+([api.e-actes.app](https://api.e-actes.app/swagger-ui.html)) is the identity provider;
+the full contract is `DESIGN.md` in the e-actes.app repository
+(§1: getting credentials, §2: how a service checks them).
 
-**Self-registration** (when `REGISTRATION_ENABLED`):
+**Getting credentials** (done by the e-actes desktop app, DESIGN.md §1): an OAuth
+authorization-code + PKCE flow in the **system browser**, with the user's consent at
+`https://www.e-actes.app/autoriser`. The result is a **DPoP-bound ES256 access token**
+(5 min lifetime) for the resource `https://ocr.e-actes.app`, scope `ocr:convert`, plus a
+refresh token. The account must have the `CUSTOMER` or `FREEBIE` role. The token is bound
+to a P-256 key held by the app (`cnf.jkt` = the key's RFC 7638 thumbprint).
 
-```bash
-curl -s -X POST http://localhost:8000/v1/users \
-  -H 'Content-Type: application/json' -d '{"email": "dev@example.com"}'
-# -> {"user": {...}, "api_key": {"id": "...", "key": "ocr_0a67b0d3_…", ...}}
-export KEY=ocr_0a67b0d3_…
+**What a request looks like** — two headers, and a **fresh proof for every request**:
+
+```
+Authorization: DPoP <access_token>
+DPoP: <proof>
 ```
 
-**Admin CLI** (always available; the only way when registration is off):
+The proof is a short-lived JWT signed with the bound key: `htm` = the request method,
+`htu` = the exact external URL (scheme + host + path, no query), `ath` =
+base64url(sha256(access token)), `iat` within ±60 s, and a single-use `jti`. A proof can
+never be replayed, and a token presented as `Bearer` is always rejected.
 
-```bash
-docker compose exec api python -m app.cli create-user --email dev@example.com   # prints the key once
-docker compose exec api python -m app.cli create-key --email dev@example.com --name ci \
-  --expires 2027-01-01T00:00:00+00:00
-docker compose exec api python -m app.cli list-users
-docker compose exec api python -m app.cli deactivate-user --email dev@example.com
-docker compose exec api python -m app.cli activate-user --email dev@example.com
-docker compose exec api python -m app.cli revoke-key --key-id <id>
+**Identity and quota** — `GET /v1/me` returns the token's identity and this month's quota:
+
+```json
+{ "sub": "<user UUID>", "sid": "<device id>",
+  "quota": { "monthly_credit_limit": 0, "credits_used_this_month": 12, "credits_remaining": null } }
 ```
 
-**Key management with a key:**
+(`credits_remaining` is `null` when the limit is 0 = unlimited.)
 
-```bash
-curl -s http://localhost:8000/v1/me   -H "Authorization: Bearer $KEY"   # user, key, quota
-curl -s http://localhost:8000/v1/keys -H "Authorization: Bearer $KEY"   # never shows secrets
-curl -s -X POST http://localhost:8000/v1/keys -H "Authorization: Bearer $KEY" \
-  -H 'Content-Type: application/json' -d '{"name": "laptop", "expires_at": "2027-06-30T00:00:00Z"}'
-curl -s -X DELETE http://localhost:8000/v1/keys/<key_id> -H "Authorization: Bearer $KEY"
-```
+**Errors:** any failed token/proof check → `401 INVALID_TOKEN` with
+`WWW-Authenticate: DPoP error="invalid_token", algs="ES256"` (no detail on which check
+failed); a valid token without the scope or an allowed role → `403 INSUFFICIENT_SCOPE`
+with the required `scope` in the header.
 
-You cannot revoke your last usable key: this returns `409 LAST_ACTIVE_KEY`. Create another key first.
+**Accounts, devices and revocation are managed on [www.e-actes.app](https://www.e-actes.app),
+not here.** Password changes, role removal, account deletion and the device list revoke
+devices in the e-actes API; access tokens live ≤ 5 min, so this service needs no revocation
+check. There is no registration endpoint and no key-management CLI: `python -m app.cli`
+only offers `download-models` and `backup-db`.
 
 ## Converting documents
 
 `POST /v1/convert` accepts two transports, and both use the same options:
 
+`$TOKEN` is an e-actes access token and `$PROOF` a DPoP proof minted **for this exact
+request** (method + URL, see [Authentication](#authentication-e-actes-tokens) and
+DESIGN.md §1 — the desktop app handles it); a proof cannot be reused across requests.
+
 ```bash
 # Multipart (binary upload)
-curl -s -X POST http://localhost:8000/v1/convert -H "Authorization: Bearer $KEY" \
+curl -s -X POST http://localhost:8000/v1/convert \
+  -H "Authorization: DPoP $TOKEN" -H "DPoP: $PROOF" \
   -F file=@report.docx \
   -F 'options={"images": "reference"}'
 
 # JSON + base64 (strict base64, no "data:" prefix)
-curl -s -X POST http://localhost:8000/v1/convert -H "Authorization: Bearer $KEY" \
+curl -s -X POST http://localhost:8000/v1/convert \
+  -H "Authorization: DPoP $TOKEN" -H "DPoP: $PROOF" \
   -H 'Content-Type: application/json' \
   -d "{\"file\": {\"content\": \"$(base64 -w0 scan.pdf)\", \"filename\": \"scan.pdf\"},
        \"options\": {\"language\": \"fr\"}}"
 
 # Raw Markdown body instead of the JSON envelope (usage moves to X-* headers)
-curl -s -X POST http://localhost:8000/v1/convert -H "Authorization: Bearer $KEY" \
+curl -s -X POST http://localhost:8000/v1/convert \
+  -H "Authorization: DPoP $TOKEN" -H "DPoP: $PROOF" \
   -H 'Accept: text/markdown' -F file=@report.pdf -D -          # or ?format=md
 ```
 
@@ -271,11 +289,14 @@ limits, and the enabled OCR features.
 ```python
 import httpx
 
-API, KEY = "http://localhost:8000", "ocr_…"
+API = "http://localhost:8000"
+# token: an e-actes access token; proof: a fresh DPoP proof for THIS request
+# (minting proofs is the desktop app's job — e-actes.app DESIGN.md §1).
+token, proof = "eyJ…", "eyJ…"
 with open("report.pdf", "rb") as fh:
     r = httpx.post(
         f"{API}/v1/convert",
-        headers={"Authorization": f"Bearer {KEY}"},
+        headers={"Authorization": f"DPoP {token}", "DPoP": proof},
         files={"file": ("report.pdf", fh)},
         data={"options": '{"language": "fr", "images": "none"}'},
         timeout=360,  # OCR can take minutes on CPU
@@ -293,13 +314,15 @@ open("report.md", "w", encoding="utf-8").write(body["markdown"])
 ```ts
 const API = "http://localhost:8000";
 
-export async function convert(file: Blob, name: string, key: string): Promise<string> {
+// token: an e-actes access token; proof: a fresh DPoP proof for THIS request
+// (minting proofs is the desktop app's job — e-actes.app DESIGN.md §1).
+export async function convert(file: Blob, name: string, token: string, proof: string): Promise<string> {
   const form = new FormData();
   form.append("file", file, name);
   form.append("options", JSON.stringify({ images: "none" }));
   const res = await fetch(`${API}/v1/convert`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${key}`, Accept: "text/markdown" },
+    headers: { Authorization: `DPoP ${token}`, DPoP: proof, Accept: "text/markdown" },
     body: form,
   });
   if (!res.ok) {
@@ -358,17 +381,15 @@ Every error uses the same envelope, and every response carries `X-Request-ID`:
 
 | Code | HTTP | When |
 |---|---|---|
-| `API_KEY_MISSING` / `API_KEY_INVALID` / `API_KEY_EXPIRED` / `API_KEY_REVOKED` | 401 | authentication |
-| `USER_INACTIVE` / `REGISTRATION_DISABLED` | 403 | account state / registration off |
-| `KEY_NOT_FOUND` | 404 | unknown key id (or another user's) |
-| `EMAIL_ALREADY_REGISTERED` / `LAST_ACTIVE_KEY` | 409 | conflicts |
+| `INVALID_TOKEN` | 401 | token or DPoP proof missing/invalid (`WWW-Authenticate: DPoP error="invalid_token", algs="ES256"`; no detail on which check failed) |
+| `INSUFFICIENT_SCOPE` | 403 | valid token without the `ocr:convert` scope, or the account has no `CUSTOMER`/`FREEBIE` role |
 | `INVALID_BASE64` | 400 | bad base64, or a `data:` URI |
 | `INVALID_REQUEST` / `INVALID_OPTIONS` / `UNSUPPORTED_LANGUAGE` | 422 | validation (details list the fields, never your values) |
 | `INVALID_FILE` / `PDF_ENCRYPTED` | 422 | corrupted file / password-protected PDF |
 | `UNSUPPORTED_FORMAT` | 415 | not DOCX/DOCM/DOC/ODT/PDF/image by its bytes (`.xls`, `.ods`, GIF…), or `.doc`/`.odt` on a server without LibreOffice |
 | `FILE_TOO_LARGE` / `DOCUMENT_TOO_MANY_PAGES` | 413 | size / page limits |
 | `USAGE_LIMIT_EXCEEDED` | 402 | monthly credit quota (checked before OCR) |
-| `RATE_LIMIT_EXCEEDED` | 429 | per-key rate limit (+ `Retry-After`) |
+| `RATE_LIMIT_EXCEEDED` | 429 | per-account rate limit (+ `Retry-After`) |
 | `SERVER_BUSY` | 503 | OCR queue full, or OCR temporarily unavailable (+ `Retry-After`) |
 | `OCR_TIMEOUT` | 504 | conversion exceeded its time budget |
 | `CONVERSION_FAILED` / `INTERNAL_ERROR` | 500 | unexpected failure (details stay in server logs) |
@@ -383,7 +404,8 @@ Every error uses the same envelope, and every response carries `X-Request-ID`:
 
 - **Quota.** Credits are estimated from the page classification and checked **before** OCR
   runs (402 if the monthly limit would be exceeded). Actual usage is recorded after processing.
-- **Rate limit.** A fixed window per API key, in memory. **This is correct only because uvicorn
+  The monthly limit is the global `USAGE_MONTHLY_CREDIT_LIMIT` setting (no per-user override).
+- **Rate limit.** A fixed window per account (the token's `sub`), in memory. **This is correct only because uvicorn
   runs a single worker (`--workers 1`).** Running several API processes requires the Redis
   implementation of the `RateLimiter` interface (`app/services/rate_limit.py`).
 
@@ -431,7 +453,7 @@ Every error uses the same envelope, and every response carries `X-Request-ID`:
 - **The spec:** served at `/openapi.json`, and committed as [`openapi.json`](openapi.json).
   Regenerate the committed copy with `python scripts/export_openapi.py`; a test fails when it
   drifts.
-- **What it documents:** stable `operationId`s (`convertDocument`, `listKeys`, …), the error
+- **What it documents:** stable `operationId`s (`getCurrentUser`, `convertDocument`, `getUsage`, …), the error
   envelope for every status code, and request and response examples.
 
 Generate a TypeScript Angular client with `openapi-generator-cli`, run through Docker. It is
@@ -449,7 +471,8 @@ For `Accept: text/markdown`, call the endpoint with `HttpClient` directly and
 
 ## Backups
 
-The SQLite database holds users, key hashes and usage. Models can always be re-downloaded.
+The SQLite database holds usage history only (accounts and devices live in the e-actes
+API). Models can always be re-downloaded.
 
 ```bash
 docker compose exec api python -m app.cli backup-db --output /app/data/backup.db  # online-safe
@@ -459,8 +482,7 @@ docker compose exec api rm /app/data/backup.db
 
 `backup-db` uses SQLite's backup API, so the copy is consistent while the API keeps writing.
 For continuous replication, use Litestream on the `data` volume. Restore by stopping the
-service and replacing `app.db` in the volume. Keep `API_KEY_PEPPER` with your backups: keys
-cannot be verified without it.
+service and replacing `app.db` in the volume.
 
 ## Security notes
 
@@ -470,8 +492,11 @@ cannot be verified without it.
   - PDF: page limits are checked before any heavy work.
   - Images: an exact per-frame pixel budget.
   - Size limits apply to the raw stream, so chunked uploads are covered.
-- **Keys.** Keys are hashed with HMAC-SHA256 and compared in constant time. The plaintext is
-  shown once. Logs never contain keys, document contents or extracted text.
+- **Tokens.** e-actes DPoP-bound ES256 tokens are verified **offline** against the issuer's
+  JWKS (cached ≤ 10 min). Proofs are single-use (`jti`, bounded 5-minute replay set) and
+  bound to the request (`htm`/`htu`/`ath`) and to the token (`cnf.jkt`). Neither the token
+  nor the proof is ever logged, and this service stores **no secret at rest**. Logs never
+  contain document contents or extracted text.
 - **Markdown output.** Link schemes are allowlisted: `javascript:`, `data:` and others are
   removed with a warning. With `html_allowed=true`, some structures are emitted as HTML built
   from escaped text. **Sanitize the Markdown or HTML before rendering it in a browser**
@@ -485,7 +510,8 @@ cannot be verified without it.
 The project's own dependencies are permissive: FastAPI, Starlette, uvicorn, pydantic,
 SQLAlchemy, Alembic, anyio and python-multipart are MIT, BSD or Apache-2.0. python-docx,
 pdfplumber and pdfminer.six are MIT. pypdfium2 is BSD-3/Apache-2.0, lxml is BSD-3 and Pillow is
-MIT-CMU. PaddleOCR, PaddleX and PaddlePaddle are Apache-2.0.
+MIT-CMU. PyJWT (token/proof verification) is MIT and cryptography (its ES256 backend) is
+Apache-2.0/BSD-3. PaddleOCR, PaddleX and PaddlePaddle are Apache-2.0.
 **There are no AGPL or GPL runtime dependencies.** In particular, PyMuPDF, pandoc and
 Ghostscript are not used.
 
@@ -515,23 +541,27 @@ backend workflows run only when `backend/` or the workflows change:
 | `ci.yaml` | pull requests to `main`, called by `build.yaml` | ruff + format + mypy (`make lint`), the full test suite with coverage (`make test`, fake OCR engine, migrations, OpenAPI drift, SIGTERM), actionlint. On PRs it also builds the CPU image and runs `scripts/ci_smoke.sh` |
 | `build.yaml` | push to `main`, tags `vX.Y.Z`, manual | CI, then builds the CPU image, **smoke tests it before pushing**, then pushes to `ghcr.io/<owner>/<repo>`: `:main`, `:sha-<12>`, and for tags `:X.Y.Z`, `:X.Y`, `:latest`. Manual `gpu: true` also builds and pushes the GPU image (build only; hosted runners have no GPU) |
 | `paddle.yaml` | weekly, manual | the real PP-StructureV3 tests (`pytest -m paddle`) on CPU, with cached fr+en models; per-page timings in the job summary |
-| `e2e.yaml` | after each deploy (manual: `gh workflow run e2e.yaml`), daily | the e2e suite (`pytest -m e2e`) against the live deployment, with the `OCR_E2E_KEY` secret and the `OCR_E2E_URL` variable |
+| `e2e.yaml` | after each deploy (manual: `gh workflow run e2e.yaml`), daily | the e2e suite (`pytest -m e2e`) against the live deployment, with the `OCR_E2E_EMAIL`/`OCR_E2E_PASSWORD` secrets and the `OCR_E2E_URL` variable |
 | `cleanup-ghcr.yaml` | weekly, manual | deletes untagged image versions; keeps the last 20 tagged ones |
 | `dependabot.yml` | weekly | actions, pip and the Docker base. The paddle stack and the Debian base are excluded on purpose: both are upgraded by hand |
 
 **The smoke test** (`scripts/ci_smoke.sh <image>`; run it locally against any image) checks
 three things:
 - the OCR stack imports inside the image, so the system libraries are present;
-- a native-only container migrates, becomes ready, registers a user and converts a DOCX through
-  both transports;
+- a native-only container migrates, becomes ready and converts a DOCX through both
+  transports, authenticating with tokens from a local fake issuer (`scripts/smoke_auth.py`);
 - a paddle container without models fails fast with the `download-models` hint and never
   downloads anything.
 
 **End-to-end against a deployment** (opt-in, real HTTP and real models). Each conversion costs
-credits on the key's account, so use a dedicated account:
+credits on the account, so use a dedicated one. The suite signs in to the e-actes API with
+that account, approves a device named `e2e-ci` through the OAuth consent API, and revokes it
+at the end:
 
 ```bash
-OCR_E2E_URL=https://ocr.e-actes.app OCR_E2E_KEY=ocr_… .venv/bin/pytest -m e2e -s tests/e2e
+OCR_E2E_URL=https://ocr.e-actes.app OCR_E2E_EMAIL=e2e@e-actes.app OCR_E2E_PASSWORD=… \
+  .venv/bin/pytest -m e2e -s tests/e2e
+# OCR_E2E_API (default https://api.e-actes.app) points at another e-actes API if needed.
 ```
 
 It covers every input family through both transports and both response modes:

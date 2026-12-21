@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from app.core.config import Settings
 from app.main import create_app
 from tests.fixtures.docx_builders import build_runs
+from tests.fixtures.dpop import DpopTestClient, Issuer, login
 from tests.fixtures.pdf_builders import build_pdf_scanned
 
 
@@ -24,7 +25,7 @@ def convert_json(client: TestClient, headers: dict[str, str], data: bytes, name:
 
 def make_client(settings: Settings, **overrides: Any) -> TestClient:
     app = create_app(settings.model_copy(update=overrides))
-    client = TestClient(app)
+    client = DpopTestClient(app)
     client.__enter__()
     from app.db import models  # noqa: F401
     from app.db.base import Base
@@ -33,9 +34,9 @@ def make_client(settings: Settings, **overrides: Any) -> TestClient:
     return client
 
 
-def register(client: TestClient, email: str = "usage@example.com") -> dict[str, str]:
-    body = client.post("/v1/users", json={"email": email}).json()
-    return {"Authorization": f"Bearer {body['api_key']['key']}"}
+def authenticate(client: TestClient, issuer: Issuer) -> dict[str, str]:
+    client.identity = login(issuer)  # type: ignore[attr-defined]
+    return {}
 
 
 def test_success_recorded(client: TestClient, auth_headers: dict[str, str]) -> None:
@@ -65,29 +66,26 @@ def test_failure_recorded_zero_credits(client: TestClient, auth_headers: dict[st
 
 
 @pytest.mark.fake_ocr
-def test_quota_402_precheck(client: TestClient, auth_headers: dict[str, str], app: Any) -> None:
-    from app.db.repositories import user_repository
+def test_quota_402_precheck(settings: Settings, issuer: Issuer) -> None:
+    client = make_client(settings, usage_monthly_credit_limit=1)
+    try:
+        headers = authenticate(client, issuer)
+        first = convert_json(client, headers, build_pdf_scanned(), "scan.pdf")
+        assert first.status_code == 200, first.text  # 1 OCR credit fits the limit
+        second = convert_json(client, headers, build_pdf_scanned(), "scan.pdf")
+        assert second.status_code == 402
+        error = second.json()["error"]
+        assert error["code"] == "USAGE_LIMIT_EXCEEDED"
+        assert error["details"]["used"] == 1 and error["details"]["limit"] == 1
 
-    with app.state.session_factory() as session:
-        user = user_repository.get_by_email(session, "dev@example.com")
-        assert user is not None
-        user.monthly_credit_limit = 1
-        session.commit()
-
-    first = convert_json(client, auth_headers, build_pdf_scanned(), "scan.pdf")
-    assert first.status_code == 200, first.text  # 1 OCR credit fits the limit
-    second = convert_json(client, auth_headers, build_pdf_scanned(), "scan.pdf")
-    assert second.status_code == 402
-    error = second.json()["error"]
-    assert error["code"] == "USAGE_LIMIT_EXCEEDED"
-    assert error["details"]["used"] == 1 and error["details"]["limit"] == 1
-
-    usage = client.get("/v1/usage", headers=auth_headers).json()
-    assert usage["month"]["credits_used"] == 1
-    assert usage["month"]["credits_remaining"] == 0
-    failed = usage["recent_requests"]["items"][0]
-    assert failed["error_code"] == "USAGE_LIMIT_EXCEEDED"
-    assert failed["credits"] == 0  # pre-check failure never billed
+        usage = client.get("/v1/usage", headers=headers).json()
+        assert usage["month"]["credits_used"] == 1
+        assert usage["month"]["credits_remaining"] == 0
+        failed = usage["recent_requests"]["items"][0]
+        assert failed["error_code"] == "USAGE_LIMIT_EXCEEDED"
+        assert failed["credits"] == 0  # pre-check failure never billed
+    finally:
+        client.__exit__(None, None, None)
 
 
 def test_unlimited_quota(client: TestClient, auth_headers: dict[str, str]) -> None:
@@ -98,10 +96,10 @@ def test_unlimited_quota(client: TestClient, auth_headers: dict[str, str]) -> No
     assert usage["month"]["credits_remaining"] is None
 
 
-def test_rate_limit_429(settings: Settings) -> None:
+def test_rate_limit_429(settings: Settings, issuer: Issuer) -> None:
     client = make_client(settings, rate_limit_requests=2, rate_limit_window_seconds=60)
     try:
-        headers = register(client)
+        headers = authenticate(client, issuer)
         for _ in range(2):
             assert convert_json(client, headers, build_runs(), "r.docx").status_code == 200
         third = convert_json(client, headers, build_runs(), "r.docx")
@@ -114,10 +112,10 @@ def test_rate_limit_429(settings: Settings) -> None:
         client.__exit__(None, None, None)
 
 
-def test_rate_limit_disabled(settings: Settings) -> None:
+def test_rate_limit_disabled(settings: Settings, issuer: Issuer) -> None:
     client = make_client(settings, rate_limit_enabled=False, rate_limit_requests=1)
     try:
-        headers = register(client)
+        headers = authenticate(client, issuer)
         for _ in range(3):
             assert convert_json(client, headers, build_runs(), "r.docx").status_code == 200
     finally:
@@ -145,13 +143,17 @@ def test_usage_bad_dates(client: TestClient, auth_headers: dict[str, str]) -> No
     assert response.json()["error"]["code"] == "INVALID_REQUEST"
 
 
-def test_key_cap(settings: Settings) -> None:
-    client = make_client(settings, max_api_keys_per_user=2)
+def test_usage_is_per_account(settings: Settings, issuer: Issuer) -> None:
+    """Quotas and history follow the token's sub, not the device (sid)."""
+    client = make_client(settings)
     try:
-        headers = register(client)
-        assert client.post("/v1/keys", json={"name": "k2"}, headers=headers).status_code == 201
-        capped = client.post("/v1/keys", json={"name": "k3"}, headers=headers)
-        assert capped.status_code == 422
-        assert "limit" in capped.json()["error"]["message"].lower()
+        sub = "33333333-3333-4333-8333-333333333333"
+        client.identity = login(issuer, sub=sub, sid="device-a")
+        assert convert_json(client, {}, build_runs(), "r.docx").status_code == 200
+        client.identity = login(issuer, sub=sub, sid="device-b")  # same user, new device
+        usage = client.get("/v1/usage").json()
+        assert usage["totals"]["requests"] == 1
+        client.identity = login(issuer)  # another account: empty history
+        assert client.get("/v1/usage").json()["totals"]["requests"] == 0
     finally:
         client.__exit__(None, None, None)
