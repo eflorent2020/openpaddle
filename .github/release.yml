@@ -1,0 +1,14 @@
+# Notes de version générées par GitHub (gh release create --generate-notes, workflow release) : pull requests
+# fusionnées depuis la release précédente, classées par étiquette.
+changelog:
+  exclude:
+    labels: [ignorer]
+  categories:
+    - title: Nouveautés
+      labels: [nouveauté, enhancement]
+    - title: Corrections
+      labels: [correction, bug]
+    - title: Documentation
+      labels: [documentation]
+    - title: Autres changements
+      labels: ["*"]

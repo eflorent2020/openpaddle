@@ -1,0 +1,79 @@
+name: Release start
+
+# Git flow (CONTRIBUTING.md): starts a release (from develop) or a hotfix (from main). Run by hand:
+# Actions -> Release start -> Run workflow. Creates release/X.Y.Z (or hotfix/X.Y.Z), sets the version in
+# every file (scripts/version.py), runs CI on it (a push made with GITHUB_TOKEN triggers no workflow) and opens
+# the pull request to main. Merging that pull request publishes the release (release.yaml).
+on:
+  workflow_dispatch:
+    inputs:
+      type:
+        description: "release (from develop) or hotfix (urgent fix, from main)"
+        type: choice
+        options: [release, hotfix]
+        default: release
+      bump:
+        description: "Version bump: minor, patch, major, beta (pre-release X.Y.Z-beta.N), current (keep the declared version)"
+        type: choice
+        options: [minor, patch, major, beta, current]
+        default: minor
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+concurrency:
+  group: release-start
+  cancel-in-progress: false
+
+jobs:
+  start:
+    name: Start ${{ inputs.type }}
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.type == 'hotfix' && 'main' || 'develop' }}
+
+      - name: New version
+        id: v
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: echo "version=$(scripts/version.py bump "$BUMP")" >> "$GITHUB_OUTPUT"
+
+      - name: Branch ${{ inputs.type }}/${{ steps.v.outputs.version }}
+        env:
+          BRANCH: ${{ inputs.type }}/${{ steps.v.outputs.version }}
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          set -euo pipefail
+          scripts/version.py check "$VERSION"
+          if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null; then
+            echo "::error::$BRANCH already exists"; exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git commit --allow-empty -am "Version $VERSION"
+          git push -u origin "$BRANCH"
+
+      - name: CI on the branch, pull request to main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ inputs.type }}/${{ steps.v.outputs.version }}
+          VERSION: ${{ steps.v.outputs.version }}
+          KIND: ${{ inputs.type == 'hotfix' && 'Hotfix' || 'Release' }}
+        run: |
+          set -euo pipefail
+          gh workflow run ci.yaml --ref "$BRANCH"
+          gh pr create --base main --head "$BRANCH" --title "$KIND $VERSION" --body "$(cat <<EOF
+          $KIND **$VERSION**.
+
+          - Last-minute fixes only, on \`$BRANCH\` (no new feature).
+          - Merging this pull request (merge commit) publishes $VERSION: tag \`v$VERSION\`, GitHub release, images
+            \`:$VERSION\`, then opens the back-merge of \`main\` into \`develop\`.
+          - Release notes: generated from the merged pull requests (labels, \`.github/release.yml\`).
+          EOF
+          )"
+          echo "### $KIND $VERSION started: \`$BRANCH\` -> main" >> "$GITHUB_STEP_SUMMARY"

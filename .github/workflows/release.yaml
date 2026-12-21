@@ -1,0 +1,75 @@
+name: Release
+
+# Git flow: publishing. When a release/X.Y.Z or hotfix/X.Y.Z pull request is merged into main:
+#  1. version check (branch name = every version file, scripts/version.py);
+#  2. tag vX.Y.Z and GitHub release, notes generated from the merged pull requests (.github/release.yml),
+#     marked pre-release for X.Y.Z-beta.N;
+#  3. images: build.yaml dispatched on the tag (-> :X.Y.Z, :X.Y, :latest), since a tag created with
+#     GITHUB_TOKEN triggers no workflow by itself;
+#  4. merged branch deleted, CI dispatched on main (the required checks of the back-merge pull request,
+#     which GITHUB_TOKEN cannot trigger either) and back-merge pull request main -> develop.
+# Deploying stays a manual step on the host (DEPLOY.md).
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+jobs:
+  release:
+    name: Publish
+    if: >-
+      github.event.pull_request.merged == true &&
+      (startsWith(github.event.pull_request.head.ref, 'release/') || startsWith(github.event.pull_request.head.ref, 'hotfix/'))
+    runs-on: ubuntu-26.04
+    env:
+      BRANCH: ${{ github.event.pull_request.head.ref }}
+      SHA: ${{ github.event.pull_request.merge_commit_sha }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+
+      - name: Version
+        id: v
+        run: |
+          set -euo pipefail
+          VERSION="${BRANCH#*/}"
+          scripts/version.py check "$VERSION"
+          if gh release view "v$VERSION" >/dev/null 2>&1; then echo "::error::release v$VERSION already exists"; exit 1; fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Tag and GitHub release v${{ steps.v.outputs.version }}
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          set -euo pipefail
+          PRE=(); case "$VERSION" in *-*) PRE=(--prerelease);; esac
+          gh release create "v$VERSION" --target "$SHA" --title "$VERSION" --generate-notes "${PRE[@]}"
+
+      - name: Images for the tag
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: gh workflow run build.yaml --ref "v$VERSION"
+
+      - name: Branch deleted, back-merge into develop
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          set -euo pipefail
+          git push origin --delete "$BRANCH" 2>/dev/null || true  # already gone if delete-on-merge is on
+          gh workflow run ci.yaml --ref main
+          gh pr create --base develop --head main --title "Back-merge $VERSION into develop" \
+            --body "Automatic back-merge of \`main\` (release $VERSION) into \`develop\`: merge it (merge commit) so develop carries the version and the release fixes." \
+            || echo "Nothing to back-merge into develop."
+          {
+            echo "### Released v$VERSION"
+            echo
+            echo "- images: build.yaml on \`v$VERSION\` (Actions)"
+            echo "- deploy: see DEPLOY.md, image tag \`$VERSION\`"
+          } >> "$GITHUB_STEP_SUMMARY"
