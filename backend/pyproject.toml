@@ -11,7 +11,7 @@ requires-python = ">=3.12"
 license = "LicenseRef-Proprietary"  # commercial SaaS; third-party licenses: README table
 classifiers = ["Private :: Do Not Upload"]
 dependencies = [
-    "fastapi==0.167.0",
+    "fastapi==0.168.3",
     "uvicorn==0.56.0",
     "python-multipart==0.0.34",
     "pydantic==2.14.4",
