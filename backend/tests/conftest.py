@@ -3,14 +3,13 @@ from __future__ import annotations
 import shutil
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any
 
 import pytest
 from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
 from app.core.config import Settings
 from app.main import create_app
+from tests.fixtures.dpop import ISSUER, RESOURCE, DpopTestClient, Issuer, JwksServer, login
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -31,6 +30,17 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture(scope="session")
+def issuer() -> Issuer:
+    return Issuer()
+
+
+@pytest.fixture(scope="session")
+def jwks_server(issuer: Issuer) -> Iterator[JwksServer]:
+    with JwksServer(issuer) as server:
+        yield server
+
+
+@pytest.fixture(scope="session")
 def migrated_db_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """One `alembic upgrade head` per session; tests get a copy (the schema under test is
     the migrated one, never `create_all`)."""
@@ -46,7 +56,7 @@ def migrated_db_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 @pytest.fixture
-def settings(tmp_path: Path, request: pytest.FixtureRequest) -> Settings:
+def settings(tmp_path: Path, request: pytest.FixtureRequest, jwks_server: JwksServer) -> Settings:
     """OCR off by default (no worker process per test); `@pytest.mark.fake_ocr` runs the
     app with a real fake-worker pool."""
     fake_ocr = request.node.get_closest_marker("fake_ocr") is not None
@@ -54,7 +64,9 @@ def settings(tmp_path: Path, request: pytest.FixtureRequest) -> Settings:
         _env_file=None,
         database_url=f"sqlite:///{tmp_path}/test.db",
         app_env="development",
-        api_key_pepper="test-pepper-0123456789abcdef0123456789abcdef",
+        auth_issuer=ISSUER,
+        auth_jwks_url=jwks_server.jwks_url,
+        auth_resource=RESOURCE,
         log_format="text",
         ocr_engine="fake" if fake_ocr else "none",
     )
@@ -74,20 +86,20 @@ def _install_schema(app: FastAPI, template: Path) -> None:
 
 
 @pytest.fixture
-def migrated_client(migrated_db_template: Path) -> Callable[[FastAPI], TestClient]:
+def migrated_client(migrated_db_template: Path) -> Callable[[FastAPI], DpopTestClient]:
     """TestClient for an app built in the test, on a freshly migrated database."""
 
-    def make(app: FastAPI) -> TestClient:
+    def make(app: FastAPI) -> DpopTestClient:
         _install_schema(app, migrated_db_template)
-        return TestClient(app)
+        return DpopTestClient(app)
 
     return make
 
 
 @pytest.fixture
-def client(app: FastAPI, migrated_db_template: Path) -> Iterator[TestClient]:
+def client(app: FastAPI, migrated_db_template: Path) -> Iterator[DpopTestClient]:
     _install_schema(app, migrated_db_template)
-    with TestClient(app) as test_client:
+    with DpopTestClient(app) as test_client:
         pool = getattr(app.state, "ocr_pool", None)
         if pool is not None:
             import time
@@ -99,17 +111,8 @@ def client(app: FastAPI, migrated_db_template: Path) -> Iterator[TestClient]:
 
 
 @pytest.fixture
-def registration(client: TestClient) -> dict[str, Any]:
-    response = client.post("/v1/users", json={"email": "dev@example.com"})
-    assert response.status_code == 201, response.text
-    return dict(response.json())
-
-
-@pytest.fixture
-def api_key(registration: dict[str, Any]) -> str:
-    return str(registration["api_key"]["key"])
-
-
-@pytest.fixture
-def auth_headers(api_key: str) -> dict[str, str]:
-    return {"Authorization": f"Bearer {api_key}"}
+def auth_headers(client: DpopTestClient, issuer: Issuer) -> dict[str, str]:
+    """Authenticate the client as a fresh desktop identity. The dict stays empty: a
+    DPoP proof is single-use (jti), so DpopTestClient mints one per request instead."""
+    client.identity = login(issuer)
+    return {}

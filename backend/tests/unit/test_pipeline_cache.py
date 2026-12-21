@@ -61,7 +61,6 @@ def test_cli_download_models(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) ->
 
     settings = Settings(
         _env_file=None,
-        api_key_pepper="x",
         ocr_model_dir=str(tmp_path / "models"),
         ocr_languages=["fr", "de", "en", "ru", "uk"],
         ocr_preload_languages=["fr"],

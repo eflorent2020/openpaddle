@@ -5,6 +5,8 @@
 > Where this document proposes a change to an *assumed default* or challenges the prompt, it is
 > listed in §16 (Recommendations) and flagged in the Phase 1 report. **Locked decisions are not
 > changed here.** Status: **approved 2026-12-10** (R6 = `fr`, R12, R21 explicitly approved).
+> **Auth update:** the API-key design (PROMPT §4) was superseded by e-actes DPoP-bound ES256
+> tokens (e-actes.app `DESIGN.md` §2); the auth sections below describe the current design.
 
 ---
 
@@ -13,17 +15,18 @@
 One synchronous REST endpoint converts **DOCX / PDF / images → GitHub-Flavored Markdown**.
 Native extraction whenever text already exists; **PP-StructureV3** (PaddleOCR 3.8.0,
 paddlepaddle **3.2.2 pinned** — see Phase 0 §8) only where pixels are the only source.
-API-key auth, no document persistence, usage metering in SQLite, CPU-first Docker with a GPU
-build target. Non-goals per PROMPT §1 (no async jobs, no frontend, no billing, …).
+e-actes DPoP-token auth (offline ES256 verification), no document persistence, usage
+metering in SQLite, CPU-first Docker with a GPU build target. Non-goals per PROMPT §1
+(no async jobs, no frontend, no billing, …).
 
 ## 2. Components
 
 ```
 HTTP (FastAPI, uvicorn --workers 1)
-  api/routes/{users,keys,convert,usage,meta}.py   thin routers, no business logic
+  api/routes/{me,convert,usage,meta}.py           thin routers, no business logic
   api/dependencies.py                             auth, request-id, options parsing
   api/errors.py                                   error envelope + exception handlers
-  core/{config,security,exceptions,logging}.py    Settings, keys/HMAC, error codes, JSON logs
+  core/{config,dpop,exceptions,logging}.py        Settings, DPoP verification, error codes, JSON logs
   db/{base,session}.py  db/models/  db/repositories/
   schemas/                                        public Pydantic v2 models (boundary only)
   documents/
@@ -43,18 +46,17 @@ HTTP (FastAPI, uvicorn --workers 1)
     conversion_service.py  orchestrator: plan(InputDocument, ConvertOptions) → ConversionPlan;
                            execute(ConversionPlan) → ConversionResult (no HTTP/DB knowledge)
     usage_service.py       short post-processing transaction
-    api_key_service.py  user_service.py  rate_limit.py (interface + in-memory impl)
-  cli.py           create-user / create-key / list-users / deactivate-user / activate-user /
-                   revoke-key /
-                   download-models
+    rate_limit.py (interface + in-memory impl)
+  cli.py           download-models / backup-db
 ```
 
 **Request lifecycle (`POST /v1/convert`)** — no DB session open during extraction/inference:
 
 1. Request-ID middleware assigns `X-Request-ID` (uuid4 hex) for every response.
-2. Auth dependency: lookup key by `key_prefix` → HMAC compare → expiry/revocation/user-active
-   checks → throttled `last_used_at` update (≤1/min/key) → **session closed**.
-3. Rate limiter check (per-key fixed window, in memory) → 429 + `Retry-After`.
+2. Auth dependency: **offline** DPoP verification (§8; e-actes.app DESIGN.md §2) — token
+   header/signature/claims + single-use proof → identity `sub` (user) / `sid` (device).
+   **No DB access at all.**
+3. Rate limiter check (per-account fixed window on `sub`, in memory) → 429 + `Retry-After`.
 4. Ingest: stream body with **running size enforcement** (both transports) → `InputDocument`.
 5. Detect format by magic bytes; safety checks (zip-bomb / image pixels / encryption).
 6. **Plan** — `ConversionService.plan(InputDocument, ConvertOptions) -> ConversionPlan`
@@ -64,8 +66,8 @@ HTTP (FastAPI, uvicorn --workers 1)
    OCR units (OCR pages / multi-page TIFF frames / DOCX embedded images when
    `ocr_embedded_images`). Returns `estimated_native_pages`, `estimated_ocr_pages`,
    `estimated_credits`.
-7. **Quota pre-check** — the *route handler* (via `UsageService.check_quota(user,
-   plan.estimated_credits)`, one short read transaction, closed before step 8) →
+7. **Quota pre-check** — the *route handler* (via `usage_service.credits_this_month(sub)`
+   against the estimated credits, one short read transaction, closed before step 8) →
    `USAGE_LIMIT_EXCEEDED` 402. The service layer never sees the DB.
 8. **Execute** — `ConversionService.execute(plan) -> ConversionResult` (pure, synchronous):
    native text pages via `PdfTextExtractor`; OCR units via `OcrWorkerPool` (rasterize one page
@@ -638,51 +640,61 @@ real `timestamptz`. UUID string PKs. **Credits are integers** (the formula alway
 Alembic is the only schema creator outside tests.
 
 ```
-users          id UUID-str PK · email unique (lowercased) · is_active bool
-               monthly_credit_limit Integer NULL → global default
-               created_at / updated_at UTC
-api_keys       id UUID-str PK · user_id FK(users) indexed · name
-               key_prefix unique indexed (public part) · key_hash (HMAC hex)
-               is_active · expires_at? · last_used_at? · revoked_at? · created_at
-usage_records  id UUID-str PK · request_id unique · user_id FK indexed · api_key_id FK
+usage_records  id UUID-str PK · request_id unique · user_id indexed (token `sub`) · device_id (token `sid`)
                status completed|failed · error_code? · input_format · bytes_in
                page_count · native_pages · ocr_pages · credits Integer
                language? · processing_time_ms int · created_at UTC indexed
                composite index (user_id, created_at)
 ```
 
+- **No `users`/`api_keys` tables**: accounts, roles and devices live in the e-actes API.
+  Migration `f3a91c2d7b58` dropped both tables and their FKs and renamed
+  `api_key_id` → `device_id`; history rows are kept (older rows carry legacy local UUIDs).
+  No FKs remain on `usage_records`.
 - Failed conversions recorded with **credits = 0** (count for rate limits/diagnostics).
 - **Connection setup (every connect)**: `PRAGMA journal_mode=WAL`, `PRAGMA busy_timeout=5000`,
   `PRAGMA foreign_keys=ON`, `synchronous=NORMAL`.
-- **Transaction discipline**: auth = short read + throttled `last_used_at` write (in-memory
-  per-key timestamp cache, ≤1 write/min/key) → commit/close **before** conversion; usage =
-  one short insert after. No session alive during extraction/inference.
+- **Transaction discipline**: auth is offline and never touches the DB; quota pre-check =
+  one short read; usage = one short insert after. No session alive during extraction/inference.
 - Repositories contain no SQLite-specific SQL (PostgreSQL-ready); quota aggregation via
   `SELECT SUM(credits) … WHERE user_id AND created_at >= month_start` (portable).
 - **Backups**: `sqlite3 .backup` via `python -m app.cli backup-db` (online-safe); Litestream
   documented as an option. WAL checkpoint on shutdown.
 
-## 8. Auth & security design (PROMPT §4)
+## 8. Auth & security design (e-actes.app DESIGN.md §2; supersedes PROMPT §4 API keys)
 
-- **API keys**: format `{API_KEY_PREFIX}{public_id}_{secret}` (prefix default `ocr_`).
-  `token_urlsafe`'s alphabet contains `_` and `-`, and the prefix itself may contain `_`, so
-  **splitting on `_` is forbidden**; parsing is positional:
-  - `public_id`: **12 chars from `[A-Za-z0-9]`** (`secrets.choice`, ~71 bits) — no `_`/`-`.
-  - `secret`: `secrets.token_urlsafe(32)` → exactly 43 chars of `[A-Za-z0-9_-]`.
-  - Parse: require `key.startswith(API_KEY_PREFIX)`; `rest = key[len(prefix):]`; require
-    `len(rest) == 12 + 1 + 43`, `rest[12] == "_"`, `rest[:12]` alnum, `rest[13:]` urlsafe;
-    otherwise `API_KEY_INVALID` (no DB hit).
-  - `API_KEY_PREFIX` validated by Settings (`^[a-z][a-z0-9]{1,15}_$`); changing it later
-    invalidates parsing of old keys — documented as fixed per deployment.
-  DB stores `key_prefix` = `public_id` (lookup, unique index) + `key_hash =
-  HMAC-SHA256(API_KEY_PEPPER, full_key)`; verification `hmac.compare_digest`. Lookup miss and
-  HMAC mismatch both → `API_KEY_INVALID` (same response). Plaintext shown **once** (registration / key creation). Pepper
-  required outside development (Settings validation). Expiry (timezone-aware, in the future)
-  + soft revoke; revoking the last **usable** key (active, not expired) → 409
-  `LAST_ACTIVE_KEY` — one conditional `UPDATE` (plus a user-row lock on PostgreSQL), so two
-  concurrent revokes cannot both pass; an expired key can always be revoked. At most
-  `MAX_API_KEYS_PER_USER` (20) usable keys per user (422 beyond). The 32-bit public id is
-  re-drawn on a prefix collision; a registration race on the unique email → 409.
+- **e-actes DPoP tokens** (`core/dpop.py`): the e-actes API (`api.e-actes.app`) is the
+  identity provider; this service verifies its DPoP-bound ES256 access tokens **offline**
+  and stores no users, keys or secret. For every request, in this order — any failure of
+  1–5 → 401 `INVALID_TOKEN` with `WWW-Authenticate: DPoP error="invalid_token", algs="ES256"`
+  and **no detail** on which check failed (the reason goes to the debug log only):
+  1. `Authorization: DPoP <jwt>` present — never `Bearer`: a DPoP-bound token must not be
+     accepted as a bearer token.
+  2. JOSE header: `alg` exactly `ES256`, `typ` exactly `at+jwt`, a `kid` — checked **before
+     any key lookup**; `none`, `HS256` and embedded `jwk`/`jku`/`x5u` are ignored, never followed.
+  3. Signature by the JWKS entry carrying that `kid` (public P-256 keys only). JWKS cached
+     ≤ 10 min; an unknown `kid` refetches at most once per minute (keys rotate daily and on
+     every API restart); the fetch runs outside the lock (one thread, requests never queue
+     behind it). A failed fetch keeps the last good set for at most 1 h (`STALE_SECONDS`),
+     then refuses every token — fail-closed: unknown keys are refused, a network error never
+     opens access, a rotated-out key is not trusted indefinitely.
+  4. Claims: `iss` = `AUTH_ISSUER`; `aud` contains `AUTH_RESOURCE`; `exp` > now, `nbf` ≤ now
+     (≤ 60 s clock skew); `client_id` = `AUTH_CLIENT_ID`.
+  5. DPoP proof (exactly one `DPoP` header): `typ` `dpop+jwt`, `alg` `ES256`, a **public**
+     P-256 `jwk`, valid signature with it; `htm` = request method; `htu` = `AUTH_RESOURCE` +
+     the request path (no query; never derived from `Host`/`X-Forwarded-*`, which a client
+     could set); `iat` within ±60 s (PyJWT's own future-`iat` check is off: it has no leeway);
+     `ath` = base64url(sha256(the access token)); `jti` single-use (in-memory set, remembered
+     5 min, pruned ≤ 1/min, bounded at 50 000 entries — full → refuse); RFC 7638 thumbprint
+     of the `jwk` = the token's `cnf.jkt`.
+  6. Authorization: `scope` contains `AUTH_SCOPE` (`ocr:convert`) and `roles` intersect
+     `AUTH_ROLES` (`CUSTOMER`/`FREEBIE`) — otherwise 403 `INSUFFICIENT_SCOPE` with the
+     required `scope` in the `WWW-Authenticate` header.
+  7. Identity for logs, rate limits and quotas: `sub` (user UUID) + `sid` (device).
+     **The token and the proof are never logged.**
+  Accounts, roles, devices and revocation are managed in the e-actes API (password change,
+  role removal, account deletion revoke devices there); access tokens live ≤ 5 min, so this
+  service needs no revocation check.
 - **Ingest limits while streaming**: the raw ASGI body stream is counted *before* any parser:
   Content-Length pre-check, then a byte counter around `receive` aborts with 413 past the
   limit (+1 MB multipart slack) — chunked uploads cannot spool an unbounded body to disk.
@@ -701,8 +713,8 @@ usage_records  id UUID-str PK · request_id unique · user_id FK indexed · api_
   decoded → `INVALID_FILE` (explicit check: Pillow's own guard only raises above 2× its global
   limit and only on the first frame; the global is never mutated). EXIF orientation applied.
 - **PDF**: page count + per-page pixel budget before rasterizing (§5.2).
-- **Logging**: JSON (or text), request IDs, user/key IDs, sizes, timings, error codes.
-  **Never** keys, file contents, extracted text. Errors: no stack traces/paths/library/model
+- **Logging**: JSON (or text), request IDs, user/device IDs (`sub`/`sid`), sizes, timings, error codes.
+  **Never** tokens, proofs, file contents, extracted text. Errors: no stack traces/paths/library/model
   names in responses (mapping table §9.4; details only where safe, e.g. page counts).
 - **CORS**: allowlist from `CORS_ORIGINS`, **off by default**. Docs (`/docs`, `/redoc`)
   disableable via `DOCS_ENABLED` (default false in production).
@@ -715,20 +727,16 @@ Base: JSON; every response has `X-Request-ID`. Errors: `{"error": {"code","messa
 
 | Method | Path | Auth | operationId | Purpose |
 |---|---|---|---|---|
-| POST | `/v1/users` | none, only if `REGISTRATION_ENABLED` | `registerUser` | `{email}` → user + **first API key plaintext (once)** |
-| GET | `/v1/me` | key | `getCurrentUser` | user, current key metadata, quota status |
-| GET | `/v1/keys` | key | `listKeys` | keys (prefix, name, created, last_used, expires, active) — never secrets |
-| POST | `/v1/keys` | key | `createKey` | `{name, expires_at?}` → plaintext once |
-| DELETE | `/v1/keys/{key_id}` | key | `revokeKey` | soft revoke; last active key → 409 |
-| POST | `/v1/convert` | key | `convertDocument` | document → markdown (§9.2) |
-| GET | `/v1/usage` | key | `getUsage` | totals, month credits vs quota, per-day series `?from=&to=`, recent requests (paginated `?limit=&offset=`) |
+| GET | `/v1/me` | token | `getCurrentUser` | `{sub, sid, quota{monthly_credit_limit, credits_used_this_month, credits_remaining}}` (`credits_remaining` null when unlimited) |
+| POST | `/v1/convert` | token | `convertDocument` | document → markdown (§9.2) |
+| GET | `/v1/usage` | token | `getUsage` | totals, month credits vs quota, per-day series `?from=&to=`, recent requests (paginated `?limit=&offset=`) |
 | GET | `/v1/capabilities` | none | `getCapabilities` | formats, languages (+shared-model info), limits, enabled OCR features (`ocr.available=false`, no languages/image formats when `OCR_ENGINE=none`) |
 | GET | `/healthz` | none | `healthz` | process alive |
 | GET | `/readyz` | none | `readyz` | DB reachable + worker pool loaded |
 
-Admin CLI (`python -m app.cli`): `create-user`, `create-key`, `list-users`, `deactivate-user`,
-`activate-user` (extension: the only way back after a deactivation), `revoke-key`,
-`download-models`, `backup-db`. Works regardless of `REGISTRATION_ENABLED`.
+"token" = `Authorization: DPoP <jwt>` + a fresh `DPoP` proof (§8). `/v1/users` and `/v1/keys`
+are gone: accounts, devices and roles are managed by the e-actes API.
+CLI (`python -m app.cli`): `download-models`, `backup-db` only.
 
 ### 9.2 `POST /v1/convert`
 
@@ -772,12 +780,8 @@ text/markdown response, each major error. `scripts/export_openapi.py` → commit
 
 | Code | HTTP | Trigger |
 |---|---|---|
-| `API_KEY_MISSING` / `API_KEY_INVALID` / `API_KEY_EXPIRED` / `API_KEY_REVOKED` | 401 | Authorization header absent / malformed key (positional parse, §8), unknown `public_id` or HMAC mismatch / past `expires_at` / revoked |
-| `USER_INACTIVE` | 403 | deactivated user |
-| `REGISTRATION_DISABLED` | 403 | POST /v1/users while disabled |
-| `EMAIL_ALREADY_REGISTERED` | 409 | duplicate email |
-| `LAST_ACTIVE_KEY` | 409 | revoking last active key |
-| `KEY_NOT_FOUND` | 404 | unknown key_id (own user only) |
+| `INVALID_TOKEN` | 401 | any failed check 1–5 of §8 (header, JOSE, signature, claims, proof); `WWW-Authenticate: DPoP error="invalid_token", algs="ES256"`, no detail |
+| `INSUFFICIENT_SCOPE` | 403 | valid token without `ocr:convert` or without a `CUSTOMER`/`FREEBIE` role; scope in the `WWW-Authenticate` header |
 | `INVALID_BASE64` | 400 | strict decode failure / data: URI prefix |
 | `INVALID_REQUEST` | 422 | malformed body/transport (FastAPI/Pydantic validation mapped here) |
 | `INVALID_OPTIONS` | 422 | options validation / init-disabled sub-module requested |
@@ -787,7 +791,7 @@ text/markdown response, each major error. `scripts/export_openapi.py` → commit
 | `PDF_ENCRYPTED` | 422 | password-protected PDF (empty password failed) |
 | `FILE_TOO_LARGE` | 413 | streaming size limit |
 | `DOCUMENT_TOO_MANY_PAGES` | 413 | native or OCR page limit (message says counts) |
-| `RATE_LIMIT_EXCEEDED` | 429 | per-key window (+`Retry-After`) |
+| `RATE_LIMIT_EXCEEDED` | 429 | per-account window (+`Retry-After`) |
 | `USAGE_LIMIT_EXCEEDED` | 402 | quota pre-check estimate exceeds monthly limit |
 | `SERVER_BUSY` | 503 | OCR lease FIFO full, lease not granted within `OCR_QUEUE_WAIT_SECONDS`, or pool unhealthy (+`Retry-After`) |
 | `OCR_TIMEOUT` | 504 | leased worker killed at the request's OCR deadline (counted from lease grant), respawned |
@@ -813,15 +817,16 @@ Listed in §3 (IR rules). Warnings never fail a request.
   count) → `USAGE_LIMIT_EXCEEDED` 402 if month-to-date + estimate > limit. One check covers
   everything, including DOCX embedded-image OCR. Actual usage recorded after processing
   (short transaction). `USAGE_MONTHLY_CREDIT_LIMIT=0` → unlimited;
-  per-user override nullable.
-- **Rate limiting**: per-key fixed window (`RATE_LIMIT_REQUESTS` / `RATE_LIMIT_WINDOW_SECONDS`,
+  one global setting, no per-user override.
+- **Rate limiting**: per-account fixed window on the token's `sub` (`RATE_LIMIT_REQUESTS` / `RATE_LIMIT_WINDOW_SECONDS`,
   proposed 60 / 60 s), in memory behind a `RateLimiter` interface (Redis later). Correct **only
   because uvicorn runs 1 worker** — stated in code + README. Failed requests count.
 
 ## 11. Configuration (single pydantic-settings `Settings`)
 
-Validation: ranges/enums, language allowlist checked against the engine registry, pepper
-required when `APP_ENV != development`, `DATABASE_URL` scheme check (sqlite/postgresql).
+Validation: ranges/enums, language allowlist checked against the engine registry,
+`DATABASE_URL` scheme check (sqlite/postgresql); `AUTH_JWKS_URL` empty → derived from
+`AUTH_ISSUER`.
 `.env.example` lists every variable with comments. Defaults below; **bold = assumed defaults
 flagged for approval** (PROMPT requires flagging; ★ = new proposal from Phase 1).
 
@@ -831,9 +836,9 @@ flagged for approval** (PROMPT requires flagging; ★ = new proposal from Phase 
 | APP_HOST / APP_PORT | 0.0.0.0 / 8000 | OCR_WORKERS | **1** |
 | LOG_LEVEL / LOG_FORMAT | INFO / json | OCR_QUEUE_MAX | ★8 |
 | DATABASE_URL | sqlite:///./data/app.db | OCR_LANGUAGES | ★en,fr,de,es,it,pt,nl,ru,uk,ar,ja,ko,zh,el,th |
-| API_KEY_PREFIX | ★ocr_ | OCR_DEFAULT_LANGUAGE | fr (R6, approved) |
-| API_KEY_PEPPER | required outside dev | OCR_PRELOAD_LANGUAGES | ★= default language |
-| REGISTRATION_ENABLED | **true dev / false prod** | OCR_MAX_LOADED_LANGUAGES | ★1 (RAM, R5) |
+| AUTH_ISSUER | https://api.e-actes.app | OCR_DEFAULT_LANGUAGE | fr (R6, approved) |
+| AUTH_JWKS_URL | empty → {issuer}/.well-known/jwks.json | OCR_PRELOAD_LANGUAGES | ★= default language |
+| AUTH_RESOURCE | https://ocr.e-actes.app | OCR_MAX_LOADED_LANGUAGES | ★1 (RAM, R5) |
 | CORS_ORIGINS | [] (off) | OCR_MODEL_DIR | ./models |
 | DOCS_ENABLED | true dev / false prod | OCR_ENABLE_TABLES | true |
 | MAX_UPLOAD_SIZE_MB | **25** | OCR_ENABLE_FORMULA | ★false (R2) |
@@ -847,7 +852,7 @@ flagged for approval** (PROMPT requires flagging; ★ = new proposal from Phase 
 | PDF_OCR_GARBAGE_RATIO / _MIN_VALID_TOKEN_RATIO | ★0.10 / 0.50 | DOCX_WORDS_PER_PAGE | **3000** |
 | PDF_OCR_IMAGE_COVERAGE / _IMAGE_MAX_CHARS | ★0.80 / 200 | USAGE_MONTHLY_CREDIT_LIMIT | **0 (unlimited)** |
 | MAX_IMAGE_PIXELS | ★50_000_000 | ZIP limits (entries/total MB/ratio) | ★1000 / 200 / 100 |
-| MAX_API_KEYS_PER_USER | ★20 | | |
+| AUTH_CLIENT_ID / AUTH_SCOPE | eactes-desktop / ocr:convert | AUTH_ROLES | CUSTOMER,FREEBIE |
 | OCR_ENGINE | ★paddle (paddle \| fake \| none) | OCR_STARTUP_TIMEOUT_SECONDS | ★600 |
 | OCR_LOW_CONFIDENCE_THRESHOLD | ★0.80 (0 = off) | | |
 
@@ -861,6 +866,7 @@ Runtime (pinned; versions verified on PyPI 2026-12-10):
 | starlette / uvicorn | 1.10.0 / 0.56.0 | BSD-3 / BSD-3 | ASGI server stack (D1); uvicorn `--workers 1` |
 | python-multipart | 0.0.34 | Apache-2.0 | required by FastAPI for multipart transport (D3) |
 | pydantic / pydantic-settings | 2.14.4 / 2.16.4 | MIT | boundary schemas + Settings (D1) |
+| PyJWT[crypto] | 2.15.1 | MIT | ES256 access-token + DPoP-proof verification (e-actes DESIGN.md §2) |
 | SQLAlchemy / alembic | 2.1.10 / 1.20.1 | MIT / MIT | ORM + migrations (D1) |
 | anyio | 4.16.0 | MIT | thread offload + capacity limiter (§6) |
 | python-docx | 1.2.0 | MIT | DOCX package access (D4) |
@@ -879,7 +885,7 @@ Runtime (pinned; versions verified on PyPI 2026-12-10):
 | **cssutils** / **encutils** | 2.15.0 / 1.0.0 | **LGPL-3.0+** ⚠ | pulled in via `premailer` (paddlex `ocr` extra, HTML/Word export helpers we don't call); same dynamic-use justification |
 | certifi | 2026.11.20 | MPL-2.0 ⚠ | CA bundle (file-level copyleft, unmodified; SaaS-safe) |
 | tqdm | 4.70.1 | MPL-2.0 AND MIT | dual-licensed → MIT chosen |
-| cryptography / pycryptodome | (transitive) | Apache/BSD / BSD+MIT | pdfminer + paddlex crypto deps |
+| cryptography / pycryptodome | (PyJWT[crypto] extra / transitive) | Apache-2.0/BSD-3 / BSD+MIT | ES256 backend of PyJWT; pdfminer + paddlex crypto deps |
 
 No AGPL/GPL runtime dependencies (explicitly no PyMuPDF, pymupdf4llm, pandoc, Ghostscript — D12).
 **Dev-only**: pytest 9.2.0 (MIT), httpx 0.29.0 (BSD-3), ruff 0.17.7 (MIT), mypy 2.4.1 (MIT),
@@ -922,9 +928,11 @@ without paddle), **reportlab 5.1.3 (BSD-3)** for PDF fixtures — chosen over fp
   footnotes, page breaks, text boxes, tracked changes) and PDF heuristics (headings, lists,
   tables, 2 columns, header/footer removal, hyphenation, garbage page → OCR classification);
   `--update-goldens` helper regenerates on purpose.
-- Unit: key gen/hash/verify, config validation, base64/size limits, magic bytes, zip-bomb,
-  classifier thresholds, renderer (escaping/tables/lists), credits, rate limiter.
-- Integration (HTTPX+ASGI): registration, key lifecycle + last-key rule, all auth failures,
+- Unit: DPoP verification (real ES256 tokens/proofs minted by `tests/fixtures/dpop.py`; a
+  local `JwksServer` serves the test issuer's JWKS), config validation, base64/size limits,
+  magic bytes, zip-bomb, classifier thresholds, renderer (escaping/tables/lists), credits,
+  rate limiter.
+- Integration (HTTPX+ASGI): DPoP auth (every §8 check, proof replay, scope/role failures),
   both transports × both Accept modes, every reachable error code, usage/quota/rate-limit,
   `SERVER_BUSY`, timeout (fake engine sleeps → worker killed → 504 → next request works).
 - Opt-in `@pytest.mark.paddle`: real PP-StructureV3 on FR + EN scanned pages (key phrases +
@@ -942,7 +950,7 @@ without paddle), **reportlab 5.1.3 (BSD-3)** for PDF fixtures — chosen over fp
 | R-5 | Classifier false pos/neg (garbled vs empty pages; vector-outlined text and wrong ToUnicode maps are undetectable) | wrong path, wasted credits | number-aware rules (§5.2); thresholds configurable + unit-tested; `TEXT_LAYER_GARBLED` hint; `pdf_mode` override; per-page method exposed |
 | R-6 | pdfplumber slow on large/complex pages | timeouts | pypdfium2 pre-pass; pdfplumber only for native pages; page limits; deadline checks |
 | R-7 | Native threads can't be killed | deadline overshoot on pathological page | bounded limits; cooperative deadline checks; documented |
-| R-8 | SQLite write contention | auth/usage latency | WAL + busy_timeout; throttled last_used_at; short transactions; 1 uvicorn worker |
+| R-8 | SQLite write contention | usage latency (auth no longer touches the DB) | WAL + busy_timeout; short transactions; 1 uvicorn worker |
 | R-9 | OCR quality: low DPI, RTL, formulas, merged tables; layout mislabels (footer → `image` on a degraded scan) | imperfect markdown | 200 DPI default; warnings; capabilities exposes limits; PP-OCRv3 fallback note for ar/hi; keep image text; cross-page header/footer detection on OCR pages; real-scan fixtures in Phase 5 (follow-up spike: degraded scan, borderless table and multi-page TIFF all fine, paddle-notes §11) |
 | R-10 | Worker crash-loop (bad model dir, OOM) | pool unhealthy | respawn backoff (0/1/2/4…60 s), /readyz red, SERVER_BUSY, self-recovery on `ready`; deadline kills and recycles never count; clear logs |
 | R-11 | Single uvicorn worker = SPOF for rate-limit state | horizontal scaling breaks limiter | documented; RateLimiter interface → Redis when scaling out |
@@ -970,7 +978,7 @@ without paddle), **reportlab 5.1.3 (BSD-3)** for PDF fixtures — chosen over fp
 | R16 | Add `python-multipart` (Apache-2.0) | required by FastAPI for D3 multipart; was implicit in prompt |
 | R17 | **Context-sensitive Markdown escaping** + always escape `<`/entity `&` (§4) | blanket escaping of `- + ! ( )` makes prose unreadable; unescaped `<` is an XSS vector through the frontend |
 | R18 | **Link scheme allowlist** (http/https/mailto/#) | document hyperlinks are attacker-controlled (`javascript:`) |
-| R19 | **Positional API key parsing**; `public_id` alnum-only (§8) | `token_urlsafe` and the prefix contain `_`; split-on-`_` mis-parses |
+| R19 | **Positional API key parsing**; `public_id` alnum-only (§8) — *superseded by e-actes DPoP auth (DESIGN.md): no local keys* | `token_urlsafe` and the prefix contain `_`; split-on-`_` mis-parses |
 | R20 | **OCR admission per request with an exclusive worker lease**; queue wait bounded separately (`OCR_QUEUE_WAIT_SECONDS`); OCR clock starts at lease | per-page queueing made a 10-page PDF exceed `OCR_QUEUE_MAX`; a timeout must never kill another request's job |
 | R21 | **`MAX_PAGES_OCR=5`, `CONVERT_TIMEOUT_SECONDS=300`** on CPU (replaces PROMPT assumed defaults — **approved 2026-12-10**) | measured 15–40 s/page: 10 pages can't finish in 120 s |
 | R22 | **`plan()` → router quota check → `execute()`** split of `ConversionService` | keeps the service DB-free while honouring the quota pre-check |
@@ -981,7 +989,8 @@ without paddle), **reportlab 5.1.3 (BSD-3)** for PDF fixtures — chosen over fp
 
 Assumed defaults from PROMPT §1 flagged for the record: 25 MB upload, 100 native pages,
 **10 OCR pages → 5** and **120 s timeout → 300 s** (R21, approved), credits 1.0/0.1, 3000
-words/page, monthly limit 0 (unlimited), registration true-dev/false-prod. Approved with this
+words/page, monthly limit 0 (unlimited), registration true-dev/false-prod (registration and
+API keys since superseded by e-actes DPoP auth, DESIGN.md). Approved with this
 document on 2026-12-10, including the ★ defaults in §11 and R6 = `fr`.
 
 ## 17. Phase gates ahead

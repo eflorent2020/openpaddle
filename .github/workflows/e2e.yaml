@@ -5,10 +5,12 @@ name: E2E (production)
 # not in CI, so this is triggered right after a deploy — install.sh's output and DEPLOY.md give
 # the command (`gh workflow run e2e.yaml`) — and daily as a synthetic health check.
 #
-# Credentials: repository secret OCR_E2E_KEY (key of the dedicated e2e@e-actes.app account, so its
-# credits stay apart from real users) and repository variable OCR_E2E_URL. Rotate with
-#   ssh root@<host> 'cd /opt/ocr && docker compose exec -T api python -m app.cli create-key \
-#     --email e2e@e-actes.app --name ci' ; then: gh secret set OCR_E2E_KEY
+# Credentials: repository secrets OCR_E2E_EMAIL + OCR_E2E_PASSWORD (the dedicated e2e@e-actes.app
+# account, so its credits stay apart from real users; it needs role CUSTOMER or FREEBIE, granted
+# in the e-actes API database), repository variable OCR_E2E_URL and optional variable OCR_E2E_API
+# (identity provider, default https://api.e-actes.app). The suite signs in with the real desktop
+# flow, approves a device "e2e-ci" and revokes it at the end. Rotate by changing the account
+# password, then: gh secret set OCR_E2E_PASSWORD
 on:
   workflow_dispatch:
     inputs:
@@ -37,14 +39,17 @@ jobs:
     timeout-minutes: 20
     env:
       OCR_E2E_URL: ${{ inputs.url || vars.OCR_E2E_URL }}
-      OCR_E2E_KEY: ${{ secrets.OCR_E2E_KEY }}
+      OCR_E2E_API: ${{ vars.OCR_E2E_API || 'https://api.e-actes.app' }}
+      OCR_E2E_EMAIL: ${{ secrets.OCR_E2E_EMAIL }}
+      OCR_E2E_PASSWORD: ${{ secrets.OCR_E2E_PASSWORD }}
     steps:
       - uses: actions/checkout@v7
 
       - name: Credentials present
         run: |
           [ -n "$OCR_E2E_URL" ] || { echo "::error::set the OCR_E2E_URL repository variable"; exit 1; }
-          [ -n "$OCR_E2E_KEY" ] || { echo "::error::set the OCR_E2E_KEY repository secret"; exit 1; }
+          [ -n "$OCR_E2E_EMAIL" ] || { echo "::error::set the OCR_E2E_EMAIL repository secret"; exit 1; }
+          [ -n "$OCR_E2E_PASSWORD" ] || { echo "::error::set the OCR_E2E_PASSWORD repository secret"; exit 1; }
           echo "target: $OCR_E2E_URL"
 
       - uses: actions/setup-python@v6

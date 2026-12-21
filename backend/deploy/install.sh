@@ -7,7 +7,7 @@
 # Idempotent. Steps (each one checks before it changes anything):
 #   1. prerequisites: the proxy imports sites/*.caddy, its network and container exist, DNS points here
 #   2. /opt/ocr: compose files + Caddy site fetched from GitHub (OCR_REF, under backend/); .env created once
-#      (pepper generated, chmod 600) — on updates only OCR_IMAGE is rewritten
+#      (chmod 600; no secret to generate — auth verifies e-actes tokens) — on updates only OCR_IMAGE is rewritten
 #   3. docker compose pull + up (never builds on the host)
 #   4. OCR models downloaded into the ocr_models volume when the manifest is missing/stale
 #   5. Caddy site installed, `caddy validate` BEFORE `caddy reload` (the proxy serves other sites;
@@ -63,7 +63,6 @@ install -m 0755 "$tmp/autodeploy.sh" "$DIR/deploy/autodeploy.sh"
 install -m 0644 "$tmp/ocr-autodeploy.service" "$tmp/ocr-autodeploy.timer" "$DIR/deploy/systemd/"
 
 if [ ! -f "$DIR/.env" ]; then
-    pepper=$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')
     umask 077
     cat > "$DIR/.env" <<EOF
 # Created by deploy/install.sh on $(date -u +%Y-%m-%dT%H:%M:%SZ). Reference: .env.example in the repo.
@@ -72,8 +71,6 @@ COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml
 COMPOSE_PROFILES=cpu
 EDGE_NETWORK=$EDGE_NETWORK
 OCR_IMAGE=$IMAGE
-# KEEP SAFE (and with the database backups): changing it invalidates every API key.
-API_KEY_PEPPER=$pepper
 LOG_FORMAT=json
 OCR_LANGUAGES=$OCR_LANGUAGES_DEFAULT
 # Host: 12 cores / 31 GB shared with other services. One OCR worker peaks at ~4-5 GB.
@@ -82,7 +79,7 @@ OCR_CPUS=6
 OCR_CPU_THREADS=6
 EOF
     umask 022
-    echo "created $DIR/.env (pepper generated; registration is off in production)"
+    echo "created $DIR/.env (auth: e-actes tokens, no local secret; docs off in production)"
 else
     sed -i "s|^OCR_IMAGE=.*|OCR_IMAGE=$IMAGE|" "$DIR/.env"
     grep -q '^OCR_IMAGE=' "$DIR/.env" || echo "OCR_IMAGE=$IMAGE" >> "$DIR/.env"
@@ -178,6 +175,6 @@ cat <<EOF
 Deployed $IMAGE at https://$DOMAIN
 Next, from a workstation with the GitHub CLI: run the e2e suite against this deployment
   gh workflow run e2e.yaml --repo $REPO && gh run watch --repo $REPO
-New users (registration is off in production; the key is printed once):
-  cd $DIR && docker compose exec api python -m app.cli create-user --email <you@example.com>
+Accounts, roles and devices are managed on www.e-actes.app (the e-actes API), not here:
+  a user needs the CUSTOMER or FREEBIE role; the desktop app obtains tokens via OAuth.
 EOF

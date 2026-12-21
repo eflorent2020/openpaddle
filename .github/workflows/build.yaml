@@ -104,6 +104,16 @@ jobs:
           cache-from: type=gha,scope=cpu
           cache-to: type=gha,scope=cpu,mode=max
 
+      # The smoke test mints DPoP tokens/proofs on the host (scripts/smoke_auth.py).
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+
+      - name: Smoke test dependencies
+        run: python -m pip install pyjwt[crypto]
+
       - name: Smoke test
         run: scripts/ci_smoke.sh ocr-api:smoke
 

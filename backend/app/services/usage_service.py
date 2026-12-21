@@ -33,7 +33,7 @@ def record(
     *,
     request_id: str,
     user_id: str,
-    api_key_id: str,
+    device_id: str,
     status: str,
     input_format: str,
     bytes_in: int,
@@ -48,7 +48,7 @@ def record(
     entry = UsageRecord(
         request_id=request_id,
         user_id=user_id,
-        api_key_id=api_key_id,
+        device_id=device_id,
         status=status,
         error_code=error_code,
         input_format=input_format,

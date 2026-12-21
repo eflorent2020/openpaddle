@@ -31,6 +31,7 @@ from starlette.types import Message
 from app.api.dependencies import require_auth
 from app.api.openapi_helpers import AUTH_ERRORS, error_responses
 from app.core.config import Settings
+from app.core.dpop import AuthPrincipal
 from app.core.exceptions import AppError
 from app.core.logging import get_logger
 from app.documents.detect import detect_format
@@ -46,7 +47,6 @@ from app.schemas.convert import (
     WarningInfo,
 )
 from app.services import usage_service
-from app.services.api_key_service import AuthContext
 from app.services.conversion_service import ConversionResult
 
 logger = get_logger(__name__)
@@ -241,7 +241,7 @@ def _input_format(data: bytes) -> str:
 
 
 def _record_success(
-    request: Request, auth: AuthContext, data: bytes, result: ConversionResult
+    request: Request, auth: AuthPrincipal, data: bytes, result: ConversionResult
 ) -> None:
     """Short post-processing transaction; a recording failure must not lose the result."""
     settings: Settings = request.app.state.settings
@@ -250,8 +250,8 @@ def _record_success(
             usage_service.record(
                 session,
                 request_id=request.state.request_id,
-                user_id=auth.user_id,
-                api_key_id=auth.key_id,
+                user_id=auth.sub,
+                device_id=auth.sid,
                 status="completed",
                 input_format=result.format,
                 bytes_in=len(data),
@@ -267,15 +267,15 @@ def _record_success(
 
 
 def _record_failure(
-    request: Request, auth: AuthContext, data: bytes, error_code: str, started: float
+    request: Request, auth: AuthPrincipal, data: bytes, error_code: str, started: float
 ) -> None:
     try:
         with request.app.state.session_factory() as session:
             usage_service.record(
                 session,
                 request_id=request.state.request_id,
-                user_id=auth.user_id,
-                api_key_id=auth.key_id,
+                user_id=auth.sub,
+                device_id=auth.sid,
                 status="failed",
                 error_code=error_code,
                 input_format=_input_format(data),
@@ -398,13 +398,13 @@ async def convert_document(
     format: Literal["json", "md"] | None = Query(
         default=None, description="Response body: 'md' = raw Markdown, 'json' = envelope."
     ),
-    auth: AuthContext = Depends(require_auth),
+    auth: AuthPrincipal = Depends(require_auth),
 ) -> Any:
     settings: Settings = request.app.state.settings
 
     limiter = getattr(request.app.state, "rate_limiter", None)
     if limiter is not None:
-        limiter.check(auth.key_id)  # every attempt counts, including later failures
+        limiter.check(auth.sub)  # every attempt counts, including later failures
 
     max_bytes = settings.max_upload_bytes
     content_type = request.headers.get("content-type", "").lower()
@@ -417,12 +417,12 @@ async def convert_document(
 
     def quota_check(native_pages: int, ocr_pages: int) -> None:
         """Quota pre-check from the classification estimate, BEFORE OCR (PROMPT §7)."""
-        limit = auth.monthly_credit_limit
+        limit = settings.usage_monthly_credit_limit
         if limit <= 0:
             return  # unlimited
         estimate = usage_service.compute_credits(native_pages, ocr_pages, settings)
         with request.app.state.session_factory() as session:
-            used = usage_service.credits_this_month(session, auth.user_id)
+            used = usage_service.credits_this_month(session, auth.sub)
         if used + estimate > limit:
             raise AppError(
                 "USAGE_LIMIT_EXCEEDED",
