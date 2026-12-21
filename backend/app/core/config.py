@@ -177,7 +177,8 @@ class Settings(BaseSettings):
     @field_validator("database_url")
     @classmethod
     def _db_scheme(cls, value: str) -> str:
-        if not value.startswith(("sqlite:", "postgresql:")):
+        # The dialect before any `+driver`: postgresql+psycopg://… is PostgreSQL.
+        if value.split(":", 1)[0].split("+", 1)[0] not in ("sqlite", "postgresql"):
             raise ValueError("DATABASE_URL must use the sqlite: or postgresql: scheme")
         return value
 

@@ -97,9 +97,7 @@ def _thumbprint(jwk: dict[str, Any]) -> str:
     """RFC 7638 thumbprint: sha256 of the canonical JWK (crv, kty, x, y — that order,
     no spaces), base64url. Extra JWK members (kid, use, alg…) do not take part."""
     canonical = json.dumps(
-        {"crv": jwk["crv"], "kty": "EC", "x": jwk["x"], "y": jwk["y"]},
-        sort_keys=True,
-        separators=(",", ":"),
+        {"crv": jwk["crv"], "kty": "EC", "x": jwk["x"], "y": jwk["y"]}, separators=(",", ":")
     )
     return _b64url(hashlib.sha256(canonical.encode("utf-8")).digest())
 
@@ -117,12 +115,15 @@ class JwksKeys:
     """The issuer's public P-256 keys, by `kid`, from `/.well-known/jwks.json`.
 
     Cache ≤ 10 min; a refetch (expired cache or unknown kid) is attempted at most once
-    per minute. A failed fetch keeps the last good set: tokens already signed stay
-    verifiable, unknown keys are refused — a network error never opens access.
+    per minute, by one thread, outside the lock (requests never queue behind the network).
+    While fetches fail, the last good set serves at most `STALE_SECONDS` more: a key the
+    issuer has since rotated out is not trusted indefinitely, and a network error never
+    opens access.
     """
 
     CACHE_SECONDS = 600.0
     RELOAD_SECONDS = 60.0
+    STALE_SECONDS = 3600.0
 
     def __init__(
         self,
@@ -145,20 +146,22 @@ class JwksKeys:
     def key_for(self, kid: str) -> PyJWK | None:
         with self._lock:
             now = self._clock()
-            known = self._keys.get(kid)
-            if known is not None and now - self._fetched_at < self.CACHE_SECONDS:
+            age = now - self._fetched_at
+            known = self._keys.get(kid) if age < self.STALE_SECONDS else None
+            if known is not None and age < self.CACHE_SECONDS:
                 return known
             if now - self._last_attempt < self.RELOAD_SECONDS:
-                return known  # refetched less than a minute ago: no new attempt
+                return known  # a fetch started less than a minute ago: no new attempt
             self._last_attempt = now
-            try:
-                parsed = self._parse(self._fetch())
-            except Exception:
-                logger.warning("jwks_fetch_failed", extra={"url": self._url})
-                return known  # keep the last good set
+        try:
+            parsed = self._parse(self._fetch())
+        except Exception:
+            logger.warning("jwks_fetch_failed", extra={"url": self._url})
+            return known  # the last good set, within STALE_SECONDS
+        with self._lock:
             self._keys = parsed
             self._fetched_at = now
-            return parsed.get(kid)
+        return parsed.get(kid)
 
     @staticmethod
     def _parse(raw: dict[str, Any]) -> dict[str, PyJWK]:
@@ -268,7 +271,13 @@ class DpopProofs:
                 proof,
                 key,
                 algorithms=["ES256"],
-                options={"verify_aud": False, "require": ["jti", "htm", "htu", "iat", "ath"]},
+                # verify_iat off: PyJWT rejects any future iat (no leeway); the ±60 s
+                # window of design §2.5 is checked in `verify`.
+                options={
+                    "verify_aud": False,
+                    "verify_iat": False,
+                    "require": ["jti", "htm", "htu", "iat", "ath"],
+                },
             )
         except jwt.PyJWTError as exc:
             raise _invalid_token("proof: signature or claims invalid") from exc
@@ -382,9 +391,7 @@ class DpopAuthenticator:
     @staticmethod
     def _bound_jkt(claims: dict[str, Any]) -> str:
         cnf = claims.get("cnf")
-        if not isinstance(cnf, dict):
-            raise _invalid_token("cnf.jkt missing from the token")
-        jkt = cnf.get("jkt")
+        jkt = cnf.get("jkt") if isinstance(cnf, dict) else None
         if not isinstance(jkt, str) or not jkt.strip():
             raise _invalid_token("cnf.jkt missing from the token")
         return jkt
@@ -394,16 +401,19 @@ class DpopAuthenticator:
         scope = claims.get("scope")
         granted = scope.split(" ") if isinstance(scope, str) else []
         roles = claims.get("roles")
-        allowed = isinstance(roles, list) and any(r in self.config.roles for r in roles)
-        if self.config.scope not in granted or not allowed:
-            reason = "scope missing" if self.config.scope not in granted else "no allowed role"
-            logger.debug("dpop_denied", extra={"reason": reason})
-            raise AppError(
-                "INSUFFICIENT_SCOPE",
-                headers={
-                    "WWW-Authenticate": (
-                        f'DPoP error="insufficient_scope", scope="{self.config.scope}", algs="ES256"'
-                    ),
-                    "Cache-Control": "no-store",
-                },
-            )
+        if self.config.scope not in granted:
+            reason = "scope missing"
+        elif not (isinstance(roles, list) and any(r in self.config.roles for r in roles)):
+            reason = "no allowed role"
+        else:
+            return
+        logger.debug("dpop_denied", extra={"reason": reason})
+        raise AppError(
+            "INSUFFICIENT_SCOPE",
+            headers={
+                "WWW-Authenticate": (
+                    f'DPoP error="insufficient_scope", scope="{self.config.scope}", algs="ES256"'
+                ),
+                "Cache-Control": "no-store",
+            },
+        )

@@ -32,8 +32,10 @@ depends_on: str | Sequence[str] | None = None
 
 
 def _usage_records(device_column: str) -> sa.Table:
-    """The usage_records shape without foreign keys (batch copy_from: SQLite cannot
-    drop constraints in place; the table is rebuilt and the data copied)."""
+    """The usage_records shape without foreign keys. Batch mode rebuilds the table on
+    every backend (`recreate="always"`): the new table is created from this shape, the
+    rows copied, the old table — its foreign keys and indexes with it — dropped. Same
+    path on SQLite (which cannot drop constraints in place) and PostgreSQL."""
     return sa.Table(
         "usage_records",
         sa.MetaData(),
@@ -52,8 +54,10 @@ def _usage_records(device_column: str) -> sa.Table:
         sa.Column("language", sa.String(length=16), nullable=True),
         sa.Column("processing_time_ms", sa.Integer(), nullable=False),
         sa.Column("created_at", app.db.base.UTCDateTime(timezone=True), nullable=False),
-        sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint("request_id"),
+        # Named as PostgreSQL names them by default: a rebuilt table would otherwise keep
+        # the `_alembic_tmp_usage_records_*` names.
+        sa.PrimaryKeyConstraint("id", name="usage_records_pkey"),
+        sa.UniqueConstraint("request_id", name="usage_records_request_id_key"),
     )
 
 
@@ -64,7 +68,9 @@ def _usage_indexes(batch_op: BatchOperations) -> None:
 
 
 def upgrade() -> None:
-    with op.batch_alter_table("usage_records", copy_from=_usage_records("api_key_id")) as batch_op:
+    with op.batch_alter_table(
+        "usage_records", copy_from=_usage_records("api_key_id"), recreate="always"
+    ) as batch_op:
         batch_op.alter_column(
             "api_key_id",
             new_column_name="device_id",
@@ -77,8 +83,9 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # Local-identity schema restored (empty users/api_keys; the kept history carries
-    # e-actes UUIDs, which no local row matches — downgrade is schema-only).
+    # Local-identity schema restored (empty users/api_keys). The usage foreign keys are
+    # NOT restored: the kept history carries e-actes UUIDs that no local row matches, so
+    # PostgreSQL would refuse them (SQLite merely does not enforce them).
     op.create_table(
         "users",
         sa.Column("id", sa.String(length=36), nullable=False),
@@ -109,17 +116,13 @@ def downgrade() -> None:
     with op.batch_alter_table("api_keys", schema=None) as batch_op:
         batch_op.create_index(batch_op.f("ix_api_keys_key_prefix"), ["key_prefix"], unique=True)
         batch_op.create_index(batch_op.f("ix_api_keys_user_id"), ["user_id"], unique=False)
-    with op.batch_alter_table("usage_records", copy_from=_usage_records("device_id")) as batch_op:
+    with op.batch_alter_table(
+        "usage_records", copy_from=_usage_records("device_id"), recreate="always"
+    ) as batch_op:
         batch_op.alter_column(
             "device_id",
             new_column_name="api_key_id",
             existing_type=sa.String(length=36),
             existing_nullable=False,
-        )
-        batch_op.create_foreign_key(
-            "usage_records_user_id_fkey", "users", ["user_id"], ["id"]
-        )
-        batch_op.create_foreign_key(
-            "usage_records_api_key_id_fkey", "api_keys", ["api_key_id"], ["id"]
         )
         _usage_indexes(batch_op)

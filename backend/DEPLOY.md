@@ -166,8 +166,8 @@ cd /opt/ocr && docker compose down            # add -v to delete the data and mo
   side listens anywhere but 8000, and the database is a file inside our volume.
 - `.env` no longer holds a secret (auth is verified against the e-actes API's public JWKS);
   it stays `chmod 600` and never committed as a matter of hygiene.
-- `X-Forwarded-Proto`/`X-Forwarded-Host` are **trusted** to rebuild the external URL the DPoP
-  proof's `htu` must match — safe because only Caddy can reach the container (no published port).
+- The DPoP proof's `htu` must equal `AUTH_RESOURCE` + the request path: no `Host` or
+  `X-Forwarded-*` header is trusted for it. `AUTH_RESOURCE` must be the public URL clients call.
 - Caddy forwards the client address in `X-Forwarded-For`; the API does not use it (rate limits are
   per account, from the token's `sub`).
 

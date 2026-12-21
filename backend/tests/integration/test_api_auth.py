@@ -24,7 +24,7 @@ from tests.fixtures.dpop import (
     proof,
 )
 
-ME = "http://testserver/v1/me"
+ME = f"{RESOURCE}/v1/me"
 WWW_INVALID = 'DPoP error="invalid_token", algs="ES256"'
 
 
@@ -105,7 +105,8 @@ def test_proof_htm_htu_ath_bound(client: TestClient, issuer: Any) -> None:
     token = identity.token
     wrong = [
         proof(identity.key, "POST", ME, token=token),  # htm
-        proof(identity.key, "GET", "http://testserver/v1/usage", token=token),  # htu
+        proof(identity.key, "GET", f"{RESOURCE}/v1/usage", token=token),  # htu path
+        proof(identity.key, "GET", "http://testserver/v1/me", token=token),  # htu host
         proof(identity.key, "GET", ME + "?x=1", token=token),  # htu carries no query
         proof(identity.key, "GET", ME, token=mint_token(issuer.key, {"sub": "other"})),  # ath
         proof(identity.key, "GET", ME),  # ath missing

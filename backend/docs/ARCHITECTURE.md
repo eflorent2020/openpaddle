@@ -674,14 +674,16 @@ usage_records  id UUID-str PK · request_id unique · user_id indexed (token `su
      any key lookup**; `none`, `HS256` and embedded `jwk`/`jku`/`x5u` are ignored, never followed.
   3. Signature by the JWKS entry carrying that `kid` (public P-256 keys only). JWKS cached
      ≤ 10 min; an unknown `kid` refetches at most once per minute (keys rotate daily and on
-     every API restart); a failed fetch keeps the last good set — fail-closed: unknown keys
-     are refused, a network error never opens access.
+     every API restart); the fetch runs outside the lock (one thread, requests never queue
+     behind it). A failed fetch keeps the last good set for at most 1 h (`STALE_SECONDS`),
+     then refuses every token — fail-closed: unknown keys are refused, a network error never
+     opens access, a rotated-out key is not trusted indefinitely.
   4. Claims: `iss` = `AUTH_ISSUER`; `aud` contains `AUTH_RESOURCE`; `exp` > now, `nbf` ≤ now
      (≤ 60 s clock skew); `client_id` = `AUTH_CLIENT_ID`.
   5. DPoP proof (exactly one `DPoP` header): `typ` `dpop+jwt`, `alg` `ES256`, a **public**
-     P-256 `jwk`, valid signature with it; `htm` = request method; `htu` = the external URL
-     (scheme+host+path, no query — `X-Forwarded-Proto`/`X-Forwarded-Host` trusted behind
-     Caddy, else the Host header; `api/dependencies.py::external_url`); `iat` within ±60 s;
+     P-256 `jwk`, valid signature with it; `htm` = request method; `htu` = `AUTH_RESOURCE` +
+     the request path (no query; never derived from `Host`/`X-Forwarded-*`, which a client
+     could set); `iat` within ±60 s (PyJWT's own future-`iat` check is off: it has no leeway);
      `ath` = base64url(sha256(the access token)); `jti` single-use (in-memory set, remembered
      5 min, pruned ≤ 1/min, bounded at 50 000 entries — full → refuse); RFC 7638 thumbprint
      of the `jwk` = the token's `cnf.jkt`.

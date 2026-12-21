@@ -186,6 +186,10 @@ class DpopTestClient(TestClient):
 
     identity: Identity | None = None
 
+    def __init__(self, app: Any, base_url: str = RESOURCE, **kwargs: Any) -> None:
+        # Requests go to the service's public URL: the proof's htu is AUTH_RESOURCE + path.
+        super().__init__(app, base_url=base_url, **kwargs)
+
     def request(self, method: str, url: str, **kwargs: Any) -> Any:
         headers: dict[str, str] = dict(kwargs.get("headers") or {})
         if self.identity is not None and not any(k.lower() == "authorization" for k in headers):

@@ -104,6 +104,9 @@ def test_database_url_scheme_check() -> None:
         make(database_url="mysql://localhost/db")
     assert make(database_url="sqlite:///./data/x.db").database_url.startswith("sqlite:")
     assert make(database_url="postgresql://u:p@h/db").database_url.startswith("postgresql:")
+    assert make(database_url="postgresql+psycopg://u:p@h/db").database_url
+    with pytest.raises(ValidationError, match="scheme"):
+        make(database_url="mysql+pymysql://u:p@h/db")
 
 
 def test_language_allowlist_consistency() -> None:

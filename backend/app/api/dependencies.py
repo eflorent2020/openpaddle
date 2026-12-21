@@ -10,29 +10,13 @@ from fastapi import Request
 from app.core.dpop import AuthPrincipal, DpopAuthenticator
 
 
-def external_url(request: Request) -> str:
-    """The URL the client saw — the proof's `htu`: scheme + host + path, no query or
-    fragment. Behind Caddy, `X-Forwarded-Proto`/`X-Forwarded-Host` carry the external
-    scheme and host; in production only the proxy can reach the container (DEPLOY.md),
-    so these headers are trusted."""
-    scheme = request.headers.get("x-forwarded-proto", request.url.scheme).split(",")[0].strip()
-    host = (
-        (
-            request.headers.get("x-forwarded-host")
-            or request.headers.get("host")
-            or request.url.netloc
-        )
-        .split(",")[0]
-        .strip()
-    )
-    return f"{scheme}://{host}{request.url.path}"
-
-
 def require_auth(request: Request) -> AuthPrincipal:
+    """The proof's `htu` must be this service's public URL (AUTH_RESOURCE) + the path:
+    it never comes from Host / X-Forwarded-* headers, which a client could set."""
     authenticator: DpopAuthenticator = request.app.state.dpop_auth
     return authenticator.authenticate(
         request.headers.get("Authorization"),
         request.headers.getlist("DPoP"),
         request.method,
-        external_url(request),
+        authenticator.config.resource.rstrip("/") + request.url.path,
     )

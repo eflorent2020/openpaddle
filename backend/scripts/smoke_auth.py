@@ -9,7 +9,7 @@ mint a DPoP-bound access token and sign a fresh proof for every request (a jti s
     smoke_auth.py serve-jwks --keys keys.json --port 8123 &
     TOKEN=$(smoke_auth.py token --keys keys.json)
     smoke_auth.py proof --keys keys.json --htm POST \
-        --htu http://127.0.0.1:18000/v1/convert --token "$TOKEN"
+        --htu https://ocr.e-actes.app/v1/convert --token "$TOKEN"
 """
 
 from __future__ import annotations
@@ -184,7 +184,11 @@ def main() -> None:
     proof = sub.add_parser("proof", help="print a DPoP proof signed by the client key")
     proof.add_argument("--keys", required=True)
     proof.add_argument("--htm", required=True, help="HTTP method of the request")
-    proof.add_argument("--htu", required=True, help="external URL: scheme + host + path, no query")
+    proof.add_argument(
+        "--htu",
+        required=True,
+        help="AUTH_RESOURCE + path (e.g. https://ocr.e-actes.app/v1/convert), no query",
+    )
     proof.add_argument("--token", required=True, help="the access token (for ath)")
     proof.set_defaults(func=cmd_proof)
 

@@ -66,9 +66,12 @@ docker run -d --name "$NAME" -p "127.0.0.1:$PORT:8000" \
 wait_ready "http://127.0.0.1:$PORT/readyz" 90 || fail "/readyz never became ready"
 TOKEN=$(python3 "$ROOT/scripts/smoke_auth.py" token --keys "$KEYS") || fail "token mint"
 CONVERT_URL="http://127.0.0.1:$PORT/v1/convert"
-dpop() {  # a fresh proof for every curl: htu is the external URL, no query (DESIGN.md §2.5)
+# htu = the service's public URL (AUTH_RESOURCE, default https://ocr.e-actes.app) + path,
+# whatever host curl actually reaches (DESIGN.md §2.5).
+HTU="https://ocr.e-actes.app/v1/convert"
+dpop() {  # a fresh proof for every curl (a jti serves once)
     python3 "$ROOT/scripts/smoke_auth.py" proof --keys "$KEYS" \
-        --htm POST --htu "$CONVERT_URL" --token "$TOKEN"
+        --htm POST --htu "$HTU" --token "$TOKEN"
 }
 multipart=$(curl -sf -X POST "$CONVERT_URL" \
     -H "Authorization: DPoP $TOKEN" -H "DPoP: $(dpop)" \

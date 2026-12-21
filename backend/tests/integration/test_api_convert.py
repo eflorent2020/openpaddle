@@ -15,7 +15,7 @@ from app.engines.pool import OcrWorkerPool, PoolConfig
 from app.main import create_app
 from app.services.conversion_service import ConversionService
 from tests.fixtures.docx_builders import build_runs, png_bytes
-from tests.fixtures.dpop import Issuer, auth_headers, login
+from tests.fixtures.dpop import RESOURCE, Issuer, auth_headers, login
 from tests.fixtures.pdf_builders import (
     build_pdf_encrypted,
     build_pdf_headings,
@@ -314,7 +314,7 @@ def test_chunked_multipart_is_cut_at_the_limit(
 
     with migrated_client(app) as client:
         identity = login(issuer)
-        dpop = auth_headers(identity, "POST", "http://testserver/v1/convert")
+        dpop = auth_headers(identity, "POST", f"{RESOURCE}/v1/convert")
         head = (
             b'--XX\r\nContent-Disposition: form-data; name="file"; filename="a.pdf"\r\n'
             b"Content-Type: application/pdf\r\n\r\n"

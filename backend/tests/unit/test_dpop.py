@@ -7,10 +7,7 @@ import time
 from typing import Any
 
 import pytest
-from starlette.datastructures import Headers
-from starlette.requests import Request
 
-from app.api.dependencies import external_url
 from app.core.dpop import (
     REPLAY_SECONDS,
     DpopAuthenticator,
@@ -88,6 +85,11 @@ def test_jwks_failure_keeps_the_last_good_set() -> None:
         call(auth, rogue)
     assert exc.value.code == "INVALID_TOKEN"
 
+    clock[0] += JwksKeys.STALE_SECONDS  # still unreachable an hour later: stop trusting it
+    with pytest.raises(AppError) as exc:
+        call(auth, identity)
+    assert exc.value.code == "INVALID_TOKEN"
+
 
 def test_jwks_cache_rhythm() -> None:
     """Cache ≤ 10 min; a refetch at most once per minute (design §2.3)."""
@@ -158,7 +160,8 @@ def test_proof_iat_window_is_60s() -> None:
         with pytest.raises(AppError) as exc:
             call(auth, identity, iat=iat)
         assert exc.value.code == "INVALID_TOKEN"
-    assert call(auth, identity, iat=now - 59).sub == identity.sub
+    for iat in (now - 59, now + 59):  # a client clock a little ahead is fine
+        assert call(auth, identity, iat=iat).sub == identity.sub
 
 
 def test_thumbprint_is_rfc7638() -> None:
@@ -177,36 +180,3 @@ def test_ath_is_sha256_of_the_token() -> None:
     token = "abc.def.ghi"
     expected = base64.urlsafe_b64encode(hashlib.sha256(token.encode()).digest()).rstrip(b"=")
     assert _sha256_b64(token) == expected.decode()
-
-
-def _request(headers: dict[str, str], path: str = "/v1/convert") -> Request:
-    scope = {
-        "type": "http",
-        "method": "POST",
-        "scheme": "http",
-        "path": path,
-        "raw_path": path.encode(),
-        "query_string": b"format=md",
-        "root_path": "",
-        "headers": Headers(headers).raw,
-        "client": ("10.0.0.1", 1234),
-        "server": ("ocr-api", 8000),
-    }
-    return Request(scope)
-
-
-def test_external_url_behind_caddy() -> None:
-    """htu = the URL the client saw: forwarded scheme/host, path, no query."""
-    request = _request(
-        {
-            "host": "ocr-api:8000",
-            "x-forwarded-proto": "https",
-            "x-forwarded-host": "ocr.e-actes.app",
-        }
-    )
-    assert external_url(request) == "https://ocr.e-actes.app/v1/convert"
-
-
-def test_external_url_without_forwarding() -> None:
-    request = _request({"host": "ocr.e-actes.app"})
-    assert external_url(request) == "http://ocr.e-actes.app/v1/convert"

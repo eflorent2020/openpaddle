@@ -33,9 +33,9 @@ tests mint **real** ES256 tokens/proofs (`tests/fixtures/dpop.py`) against a loc
 | Offline ES256 verification of the access token (`typ` `at+jwt`); no DB, no shared secret | ✅ | `DpopAuthenticator`: PyJWT `decode(algorithms=["ES256"], audience=AUTH_RESOURCE, issuer=AUTH_ISSUER, leeway=60)`, requires `exp/iss/aud/sub/sid/client_id/cnf`; `client_id` must equal `AUTH_CLIENT_ID` |
 | `Bearer` never accepted | ✅ | `_access_token` requires the `DPoP` scheme — a bound token presented as bearer is refused |
 | JOSE header checked **before any key lookup** | ✅ | `_token_header`: `alg` exactly ES256, `typ` exactly `at+jwt`, `kid` present; `none`, HS256 and embedded `jwk`/`jku`/`x5u` ignored, never followed |
-| JWKS fail-closed | ✅ | `JwksKeys`: cache ≤10 min, unknown-`kid` refetch ≤1/min, failed fetch keeps the last good set (unknown keys refused, never accepted); only **public P-256** keys with a `kid` are parsed |
+| JWKS fail-closed | ✅ | `JwksKeys`: cache ≤10 min, unknown-`kid` refetch ≤1/min, fetch outside the lock; a failed fetch keeps the last good set ≤ 1 h, then refuses all (unknown keys refused, never accepted); only **public P-256** keys with a `kid` are parsed |
 | Proof: exactly one `DPoP` header, `typ` `dpop+jwt`, ES256, public P-256 `jwk`, valid signature | ✅ | `DpopProofs._only_proof/_header/_public_p256/_claims` (a private `d` member is rejected) |
-| Proof bound to the request: `htm`/`htu`/`iat` ±60 s/`ath` | ✅ | `DpopProofs.verify`; `htu` = `external_url` (scheme+host+path, no query; `X-Forwarded-Proto`/`X-Forwarded-Host` trusted — only Caddy reaches the container in prod) |
+| Proof bound to the request: `htm`/`htu`/`iat` ±60 s/`ath` | ✅ | `DpopProofs.verify`; `htu` = `AUTH_RESOURCE` + path (no query; no `Host`/`X-Forwarded-*` header trusted); `iat` window checked by us both ways (PyJWT's future-`iat` check, which has no leeway, is off) |
 | Proof bound to the token: RFC 7638 thumbprint = `cnf.jkt` | ✅ | `_thumbprint` (canonical crv/kty/x/y JWK, sha256, base64url) compared to the token's `cnf.jkt` |
 | Single-use `jti`, bounded replay set | ✅ | In-memory set, 5 min retention, pruned ≤1/min, capped at 50 000 entries — full → refuse (closed, never open) |
 | Scope + role authorization | ✅ | `_check_scope_and_roles`: `ocr:convert` + `CUSTOMER`/`FREEBIE`, else 403 `INSUFFICIENT_SCOPE` with the scope in `WWW-Authenticate` |

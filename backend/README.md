@@ -125,7 +125,7 @@ the process with a readable message. The ones you are most likely to change:
 | `APP_ENV` | `development` | `production` turns off docs by default |
 | `AUTH_ISSUER` | `https://api.e-actes.app` | the e-actes API that issues tokens; local stack: `http://localhost:8085/api` |
 | `AUTH_JWKS_URL` | `{issuer}/.well-known/jwks.json` | where the ES256 verification keys are fetched (empty = derived from the issuer) |
-| `AUTH_RESOURCE` | `https://ocr.e-actes.app` | the audience (`aud`) a token must carry |
+| `AUTH_RESOURCE` | `https://ocr.e-actes.app` | the audience (`aud`) a token must carry, and the base of the DPoP proof's `htu` (= `AUTH_RESOURCE` + path): the public URL clients call |
 | `AUTH_CLIENT_ID` / `AUTH_SCOPE` | `eactes-desktop` / `ocr:convert` | required token client and scope |
 | `AUTH_ROLES` | `CUSTOMER,FREEBIE` | the account needs one of these roles |
 | `DOCS_ENABLED` | dev: true, prod: false | Swagger UI `/docs`, ReDoc `/redoc` |
