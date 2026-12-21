@@ -52,7 +52,7 @@ jobs:
           [ -n "$OCR_E2E_PASSWORD" ] || { echo "::error::set the OCR_E2E_PASSWORD repository secret"; exit 1; }
           echo "target: $OCR_E2E_URL"
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
           cache: pip
