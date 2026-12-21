@@ -15,19 +15,11 @@ from app.services import usage_service
 
 @pytest.fixture
 def session(tmp_path: Path):
-    from app.db.models import ApiKey, User
-
-    settings = Settings(
-        _env_file=None, database_url=f"sqlite:///{tmp_path}/usage.db", api_key_pepper="x" * 32
-    )
+    settings = Settings(_env_file=None, database_url=f"sqlite:///{tmp_path}/usage.db")
     engine = create_db_engine(settings)
     Base.metadata.create_all(engine)
     factory = create_session_factory(engine)
     with factory() as s:
-        user = User(id="u1", email="u1@example.com")
-        s.add(user)
-        s.add(ApiKey(id="k1", user_id="u1", name="k", key_prefix="ocr_u1", key_hash="h" * 64))
-        s.commit()
         yield s
     engine.dispose()
 
@@ -51,7 +43,7 @@ def _record(
         session,
         request_id=request_id,
         user_id="u1",
-        api_key_id="k1",
+        device_id="d1",
         status=status,
         input_format="pdf",
         bytes_in=100,

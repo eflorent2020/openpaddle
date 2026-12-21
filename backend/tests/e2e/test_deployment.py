@@ -1,12 +1,17 @@
 """End-to-end tests against a RUNNING deployment (opt-in: pytest -m e2e).
 
-    OCR_E2E_URL=https://ocr.e-actes.app OCR_E2E_KEY=ocr_… .venv/bin/pytest -m e2e -s tests/e2e
+    OCR_E2E_URL=https://ocr.e-actes.app OCR_E2E_EMAIL=e2e@e-actes.app OCR_E2E_PASSWORD=… \
+        .venv/bin/pytest -m e2e -s tests/e2e
+
+Auth is the real desktop flow (e-actes.app DESIGN.md §1): the suite signs in to the e-actes API
+(OCR_E2E_API, default https://api.e-actes.app) with a dedicated account, approves a device
+"e2e-ci" and revokes it at the end. The account needs role CUSTOMER or FREEBIE.
 
 Real HTTP, real models, the deployed image: every input family (DOCX, text PDF, columns PDF,
 scanned PDF, degraded photo, multi-page TIFF, borderless table, hybrid PDF), both transports,
 both response modes, and the main error paths. Assertions check content that must survive OCR
 (stable words, page methods, order), not exact Markdown. Each conversion costs credits on the
-key's account; failed requests are recorded at 0 credits.
+e-actes account; failed requests are recorded at 0 credits.
 """
 
 from __future__ import annotations
@@ -22,17 +27,24 @@ from typing import Any
 import httpx
 import pytest
 
+from tests.e2e.eactes_auth import EactesDesktop
+
 pytestmark = pytest.mark.e2e
 
 ROOT = Path(__file__).resolve().parents[2]
 ASSETS = Path(__file__).resolve().parent / "assets"
 REAL = ROOT / "tests" / "fixtures" / "real"
 URL = os.environ.get("OCR_E2E_URL", "").strip().rstrip("/")
-KEY = os.environ.get("OCR_E2E_KEY", "").strip()
+API = os.environ.get("OCR_E2E_API", "").strip().rstrip("/") or "https://api.e-actes.app"
+EMAIL = os.environ.get("OCR_E2E_EMAIL", "").strip()
+PASSWORD = os.environ.get("OCR_E2E_PASSWORD", "").strip()
 TIMINGS: list[tuple[str, float, str]] = []
 
-if not URL or not KEY:
-    pytest.skip("set OCR_E2E_URL and OCR_E2E_KEY to run the e2e suite", allow_module_level=True)
+if not URL or not EMAIL or not PASSWORD:
+    pytest.skip(
+        "set OCR_E2E_URL, OCR_E2E_EMAIL and OCR_E2E_PASSWORD to run the e2e suite",
+        allow_module_level=True,
+    )
 
 
 @pytest.fixture(scope="module")
@@ -45,12 +57,37 @@ def http() -> Iterator[httpx.Client]:
             print(f"  {name:34s} {seconds:7.1f} s   {usage}")
 
 
-def auth(extra: dict[str, str] | None = None) -> dict[str, str]:
-    return {"Authorization": f"Bearer {KEY}", **(extra or {})}
+@pytest.fixture(scope="module")
+def desktop() -> Iterator[EactesDesktop]:
+    client = EactesDesktop(API, URL, EMAIL, PASSWORD)
+    client.login()
+    yield client
+    client.close()
+
+
+def send(
+    http: httpx.Client,
+    desktop: EactesDesktop,
+    method: str,
+    path: str,
+    **kwargs: Any,
+) -> httpx.Response:
+    """One OCR request with a fresh proof; on 401 refresh once and retry (DESIGN.md §1)."""
+    extra: dict[str, str] = kwargs.pop("headers", None) or {}
+    response = http.request(
+        method, path, headers={**desktop.headers(method, path), **extra}, **kwargs
+    )
+    if response.status_code == 401:
+        desktop.refresh()
+        response = http.request(
+            method, path, headers={**desktop.headers(method, path), **extra}, **kwargs
+        )
+    return response
 
 
 def convert(
     http: httpx.Client,
+    desktop: EactesDesktop,
     name: str,
     path: Path,
     options: dict[str, Any] | None = None,
@@ -60,14 +97,14 @@ def convert(
     if transport == "multipart":
         files = {"file": (path.name, path.read_bytes(), "application/octet-stream")}
         data = {"options": json.dumps(options)} if options else None
-        response = http.post("/v1/convert", headers=auth(), files=files, data=data)
+        response = send(http, desktop, "POST", "/v1/convert", files=files, data=data)
     else:
         payload: dict[str, Any] = {
             "file": {"content": base64.b64encode(path.read_bytes()).decode(), "filename": path.name}
         }
         if options:
             payload["options"] = options
-        response = http.post("/v1/convert", headers=auth(), json=payload)
+        response = send(http, desktop, "POST", "/v1/convert", json=payload)
     elapsed = time.monotonic() - started
     assert response.status_code == 200, f"{name}: {response.status_code} {response.text[:300]}"
     assert response.headers.get("x-request-id")
@@ -101,17 +138,24 @@ def test_health_ready_capabilities(http: httpx.Client) -> None:
     assert {"fr", "en"} <= {lang["code"] for lang in caps["languages"]}
 
 
-def test_me(http: httpx.Client) -> None:
-    me = http.get("/v1/me", headers=auth())
+def test_me(http: httpx.Client, desktop: EactesDesktop) -> None:
+    me = send(http, desktop, "GET", "/v1/me")
     assert me.status_code == 200, me.text
-    assert me.json()["key"]["is_active"] is True
+    body = me.json()
+    assert isinstance(body["sub"], str) and body["sub"]
+    assert isinstance(body["sid"], str) and body["sid"]
+    assert {"monthly_credit_limit", "credits_used_this_month", "credits_remaining"} <= set(
+        body["quota"]
+    )
 
 
 # ---- native paths
 
 
-def test_docx_multipart(http: httpx.Client) -> None:
-    body = convert(http, "DOCX (LibreOffice), multipart", REAL / "rapport_libreoffice.docx")
+def test_docx_multipart(http: httpx.Client, desktop: EactesDesktop) -> None:
+    body = convert(
+        http, desktop, "DOCX (LibreOffice), multipart", REAL / "rapport_libreoffice.docx"
+    )
     md = body["markdown"]
     assert body["document"]["format"] == "docx" and body["usage"]["ocr_pages"] == 0
     assert md.startswith("# Rapport d'activité 2026")
@@ -119,18 +163,21 @@ def test_docx_multipart(http: httpx.Client) -> None:
     assert "- Marché européen en croissance" in md
 
 
-def test_word_docx_with_table(http: httpx.Client) -> None:
-    body = convert(http, "DOCX (Word, table props)", REAL / "word_tbl-props.docx")
+def test_word_docx_with_table(http: httpx.Client, desktop: EactesDesktop) -> None:
+    body = convert(http, desktop, "DOCX (Word, table props)", REAL / "word_tbl-props.docx")
     assert body["document"]["format"] == "docx"
     assert "|" in body["markdown"] or "<table>" in body["markdown"]
 
 
-def test_text_pdf_base64_markdown_mode(http: httpx.Client) -> None:
+def test_text_pdf_base64_markdown_mode(http: httpx.Client, desktop: EactesDesktop) -> None:
     started = time.monotonic()
     path = REAL / "rapport_pdf_libreoffice.pdf"
-    response = http.post(
+    response = send(
+        http,
+        desktop,
+        "POST",
         "/v1/convert",
-        headers=auth({"Accept": "text/markdown"}),
+        headers={"Accept": "text/markdown"},
         json={
             "file": {"content": base64.b64encode(path.read_bytes()).decode(), "filename": path.name}
         },
@@ -144,8 +191,8 @@ def test_text_pdf_base64_markdown_mode(http: httpx.Client) -> None:
     TIMINGS.append(("text PDF, base64 + text/markdown", time.monotonic() - started, "native=2"))
 
 
-def test_two_column_pdf_reading_order(http: httpx.Client) -> None:
-    body = convert(http, "two-column PDF", REAL / "colonnes_libreoffice.pdf")
+def test_two_column_pdf_reading_order(http: httpx.Client, desktop: EactesDesktop) -> None:
+    body = convert(http, desktop, "two-column PDF", REAL / "colonnes_libreoffice.pdf")
     md = body["markdown"]
     assert body["usage"]["ocr_pages"] == 0 and body["pages"][0]["method"] == "text"
     # same output as the committed golden (tests/golden/expected/real_colonnes_libreoffice.md)
@@ -156,8 +203,8 @@ def test_two_column_pdf_reading_order(http: httpx.Client) -> None:
 # ---- OCR paths
 
 
-def test_scanned_pdf(http: httpx.Client) -> None:
-    body = convert(http, "scanned PDF (degraded FR)", ASSETS / "scan_fr_degraded.pdf")
+def test_scanned_pdf(http: httpx.Client, desktop: EactesDesktop) -> None:
+    body = convert(http, desktop, "scanned PDF (degraded FR)", ASSETS / "scan_fr_degraded.pdf")
     md = body["markdown"]
     assert body["usage"]["ocr_pages"] == 1 and body["usage"]["native_pages"] == 0
     assert body["document"]["language"] == "fr"
@@ -167,22 +214,28 @@ def test_scanned_pdf(http: httpx.Client) -> None:
     assert min(ocr_confidences(body)) > 0.85
 
 
-def test_degraded_photo_jpeg(http: httpx.Client) -> None:
-    body = convert(http, "degraded photo (JPEG)", ASSETS / "scan_fr_degraded.jpg", transport="json")
+def test_degraded_photo_jpeg(http: httpx.Client, desktop: EactesDesktop) -> None:
+    body = convert(
+        http, desktop, "degraded photo (JPEG)", ASSETS / "scan_fr_degraded.jpg", transport="json"
+    )
     assert body["document"]["format"] == "image" and body["usage"]["ocr_pages"] == 1
     assert "Société Exemple" in body["markdown"]
 
 
-def test_multipage_tiff(http: httpx.Client) -> None:
-    body = convert(http, "multi-page TIFF (2 pages)", ASSETS / "multipage_fr_en.tiff")
+def test_multipage_tiff(http: httpx.Client, desktop: EactesDesktop) -> None:
+    body = convert(http, desktop, "multi-page TIFF (2 pages)", ASSETS / "multipage_fr_en.tiff")
     md = body["markdown"]
     assert body["usage"]["ocr_pages"] == 2 and [p["page_number"] for p in body["pages"]] == [1, 2]
     assert md.index("Rapport d'activité annuel") < md.index("Operations Dashboard")  # page order
 
 
-def test_borderless_table_english(http: httpx.Client) -> None:
+def test_borderless_table_english(http: httpx.Client, desktop: EactesDesktop) -> None:
     body = convert(
-        http, "borderless table (EN)", ASSETS / "borderless_table_en.png", {"language": "en"}
+        http,
+        desktop,
+        "borderless table (EN)",
+        ASSETS / "borderless_table_en.png",
+        {"language": "en"},
     )
     md = body["markdown"]
     assert body["document"]["language"] == "en"
@@ -190,8 +243,8 @@ def test_borderless_table_english(http: httpx.Client) -> None:
         assert cell in md, cell
 
 
-def test_hybrid_pdf_page_order(http: httpx.Client) -> None:
-    body = convert(http, "hybrid PDF (text + scan)", ASSETS / "hybrid_text_scan.pdf")
+def test_hybrid_pdf_page_order(http: httpx.Client, desktop: EactesDesktop) -> None:
+    body = convert(http, desktop, "hybrid PDF (text + scan)", ASSETS / "hybrid_text_scan.pdf")
     md = body["markdown"]
     assert [p["method"] for p in body["pages"]] == ["text", "ocr"]
     assert body["usage"] == {**body["usage"], "native_pages": 1, "ocr_pages": 1}
@@ -201,26 +254,32 @@ def test_hybrid_pdf_page_order(http: httpx.Client) -> None:
 # ---- errors (recorded at 0 credits)
 
 
-def test_error_paths(http: httpx.Client) -> None:
+def test_error_paths(http: httpx.Client, desktop: EactesDesktop) -> None:
     unauth = http.post("/v1/convert", files={"file": ("x.pdf", b"%PDF-1.4", "application/pdf")})
-    assert unauth.status_code == 401 and unauth.json()["error"]["code"] == "API_KEY_MISSING"
-    bad_key = http.get("/v1/me", headers={"Authorization": "Bearer ocr_00000000_nope"})
-    assert bad_key.status_code == 401
-    gif = http.post(
+    assert unauth.status_code == 401 and unauth.json()["error"]["code"] == "INVALID_TOKEN"
+    garbage = http.get("/v1/me", headers={"Authorization": "DPoP garbage"})
+    assert garbage.status_code == 401 and garbage.json()["error"]["code"] == "INVALID_TOKEN"
+    gif = send(
+        http,
+        desktop,
+        "POST",
         "/v1/convert",
-        headers=auth(),
         files={"file": ("a.gif", b"GIF89a" + b"\0" * 64, "image/gif")},
     )
     assert gif.status_code == 415 and gif.json()["error"]["code"] == "UNSUPPORTED_FORMAT"
-    data_uri = http.post(
+    data_uri = send(
+        http,
+        desktop,
+        "POST",
         "/v1/convert",
-        headers=auth(),
         json={"file": {"content": "data:application/pdf;base64,AAAA"}},
     )
     assert data_uri.status_code == 400 and data_uri.json()["error"]["code"] == "INVALID_BASE64"
-    unknown = http.post(
+    unknown = send(
+        http,
+        desktop,
+        "POST",
         "/v1/convert",
-        headers=auth(),
         files={"file": ("r.docx", (REAL / "rapport_libreoffice.docx").read_bytes())},
         data={"options": '{"no_such_option": true}'},
     )
@@ -229,8 +288,8 @@ def test_error_paths(http: httpx.Client) -> None:
         assert response.json()["error"]["request_id"] == response.headers["x-request-id"]
 
 
-def test_usage_records_the_run(http: httpx.Client) -> None:
-    usage = http.get("/v1/usage", headers=auth(), params={"limit": 50}).json()
+def test_usage_records_the_run(http: httpx.Client, desktop: EactesDesktop) -> None:
+    usage = send(http, desktop, "GET", "/v1/usage", params={"limit": 50}).json()
     statuses = {r["status"] for r in usage["recent_requests"]["items"]}
     assert {"completed", "failed"} <= statuses
     failed = [r for r in usage["recent_requests"]["items"] if r["status"] == "failed"]

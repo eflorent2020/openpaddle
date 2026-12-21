@@ -2,15 +2,15 @@ name: CI
 
 # Backend (backend/): lint, types, tests (fake OCR engine: no paddle, no models) and, on pull
 # requests, a build of the CPU image with a smoke test. build.yaml calls this workflow before
-# publishing images, so a push to main is never tested twice. Frontend-only changes skip it.
+# publishing images, so a push to develop or main is never tested twice.
+# Git flow (CONTRIBUTING.md): runs on every branch push, on pull requests to develop and main, and when dispatched
+# by release-start.yaml / release.yaml (their GITHUB_TOKEN pushes trigger nothing).
 on:
+  push:
+    # every working branch; develop and main are tested by build.yaml, which calls this workflow
+    branches-ignore: [develop, main]
   pull_request:
-    branches: [main]
-    paths:
-      - "backend/**"
-      - ".github/workflows/ci.yaml"
-      - ".github/workflows/build.yaml"
-      - ".github/actionlint.yaml"
+    branches: [develop, main]
   workflow_call:
   workflow_dispatch:
 
@@ -31,6 +31,30 @@ defaults:
     working-directory: backend
 
 jobs:
+  gitflow:
+    name: Git flow branch rules
+    # Pull requests and dispatched runs (release-start, release.yaml); not when build.yaml calls this
+    # workflow (github.workflow is then the caller's name), nor on plain branch pushes.
+    if: github.workflow == 'CI' && github.event_name != 'push'
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Source branch allowed for this target
+        working-directory: .  # no checkout here: backend/ does not exist
+        env:
+          EVENT: ${{ github.event_name }}
+          HEAD: ${{ github.head_ref || github.ref_name }}
+          BASE: ${{ github.base_ref }}
+        run: |
+          # dispatched: no target yet, the branch itself must be a git flow one
+          if [ "$EVENT" != pull_request ]; then BASE=any; fi
+          case "$BASE:$HEAD" in
+            main:release/*|main:hotfix/*) ;;
+            develop:feature/*|develop:feat/*|develop:fix/*|develop:chore/*|develop:perf/*|develop:docs/*|develop:dependabot/*) ;;
+            develop:release/*|develop:hotfix/*|develop:main) ;;
+            any:main|any:develop|any:release/*|any:hotfix/*|any:feature/*|any:feat/*|any:fix/*|any:chore/*|any:perf/*|any:docs/*|any:dependabot/*) ;;
+            *) echo "::error::$HEAD -> $BASE is not a git flow merge (see CONTRIBUTING.md)"; exit 1 ;;
+          esac
+
   lint:
     name: Lint and types
     runs-on: ubuntu-26.04
@@ -60,6 +84,10 @@ jobs:
       - name: actionlint (+ shellcheck of run blocks)
         working-directory: .
         run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7 -color
+
+      - name: Versions consistent (scripts/version.py)
+        working-directory: .
+        run: scripts/version.py check
 
   tests:
     name: Tests
@@ -93,8 +121,8 @@ jobs:
 
   image:
     name: Image build and smoke test
-    # On pushes, build.yaml builds (and smoke tests) the image it publishes.
-    if: github.event_name == 'pull_request'
+    # Pull requests and dispatched runs; build.yaml smoke tests the images it publishes.
+    if: github.workflow == 'CI' && github.event_name != 'push'
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
@@ -112,6 +140,16 @@ jobs:
           provenance: false
           tags: ocr-api:ci
           cache-from: type=gha,scope=cpu
+
+      # The smoke test mints DPoP tokens/proofs on the host (scripts/smoke_auth.py).
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+
+      - name: Smoke test dependencies
+        run: python -m pip install pyjwt[crypto]
 
       - name: Smoke test
         run: scripts/ci_smoke.sh ocr-api:ci

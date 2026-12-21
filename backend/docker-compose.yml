@@ -1,6 +1,6 @@
 # PROMPT §9 / D8: one service per hardware target, selected by Compose profile.
 # Exactly one profile must be active, otherwise both would start and fight over port 8000:
-#   cp .env.example .env        # sets COMPOSE_PROFILES=cpu; set API_KEY_PEPPER in it
+#   cp .env.example .env        # sets COMPOSE_PROFILES=cpu; AUTH_ISSUER selects the e-actes API
 #   docker compose up --build -d                        # uses COMPOSE_PROFILES from .env
 #   docker compose --profile gpu up --build -d api-gpu  # GPU (NVIDIA driver + Container Toolkit)
 # (or set COMPOSE_PROFILES=gpu in .env). Without an active profile Compose starts nothing.
@@ -12,7 +12,7 @@ x-api: &api
     - path: .env
       required: false
   environment:
-    # Production-minded default: requires API_KEY_PEPPER (>= 32 chars) from .env.
+    # Production-minded default: docs off; auth verifies e-actes DPoP tokens (no local secret).
     APP_ENV: ${APP_ENV:-production}
   volumes:
     # Named volumes: created with the image's appuser ownership on first use

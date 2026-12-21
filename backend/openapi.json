@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Document-to-Markdown API",
-    "description": "Convert DOCX, PDF and images to GitHub-Flavored Markdown.",
+    "description": "Convert DOCX, PDF and images to GitHub-Flavored Markdown. Auth: e-actes.app DPoP-bound ES256 access tokens (DESIGN.md §2) — headers `Authorization: DPoP <token>` and `DPoP: <proof>`, scope `ocr:convert`.",
     "version": "0.1.0"
   },
   "paths": {
@@ -70,107 +70,10 @@
         }
       }
     },
-    "/v1/users": {
-      "post": {
-        "tags": [
-          "users"
-        ],
-        "summary": "Register User",
-        "operationId": "registerUser",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UserCreate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RegistrationResponse"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Forbidden",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                },
-                "examples": {
-                  "REGISTRATION_DISABLED": {
-                    "summary": "REGISTRATION_DISABLED",
-                    "value": {
-                      "error": {
-                        "code": "REGISTRATION_DISABLED",
-                        "message": "Registration is disabled.",
-                        "request_id": "req_0123456789abcdef"
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Conflict",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                },
-                "examples": {
-                  "EMAIL_ALREADY_REGISTERED": {
-                    "summary": "EMAIL_ALREADY_REGISTERED",
-                    "value": {
-                      "error": {
-                        "code": "EMAIL_ALREADY_REGISTERED",
-                        "message": "Email is already registered.",
-                        "request_id": "req_0123456789abcdef"
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Unprocessable Content",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                },
-                "examples": {
-                  "INVALID_REQUEST": {
-                    "summary": "INVALID_REQUEST",
-                    "value": {
-                      "error": {
-                        "code": "INVALID_REQUEST",
-                        "message": "Invalid request.",
-                        "request_id": "req_0123456789abcdef"
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/v1/me": {
       "get": {
         "tags": [
-          "keys"
+          "me"
         ],
         "summary": "Get Me",
         "operationId": "getCurrentUser",
@@ -193,42 +96,12 @@
                   "$ref": "#/components/schemas/ErrorResponse"
                 },
                 "examples": {
-                  "API_KEY_MISSING": {
-                    "summary": "API_KEY_MISSING",
+                  "INVALID_TOKEN": {
+                    "summary": "INVALID_TOKEN",
                     "value": {
                       "error": {
-                        "code": "API_KEY_MISSING",
-                        "message": "Missing API key.",
-                        "request_id": "req_0123456789abcdef"
-                      }
-                    }
-                  },
-                  "API_KEY_INVALID": {
-                    "summary": "API_KEY_INVALID",
-                    "value": {
-                      "error": {
-                        "code": "API_KEY_INVALID",
-                        "message": "Invalid API key.",
-                        "request_id": "req_0123456789abcdef"
-                      }
-                    }
-                  },
-                  "API_KEY_EXPIRED": {
-                    "summary": "API_KEY_EXPIRED",
-                    "value": {
-                      "error": {
-                        "code": "API_KEY_EXPIRED",
-                        "message": "API key has expired.",
-                        "request_id": "req_0123456789abcdef"
-                      }
-                    }
-                  },
-                  "API_KEY_REVOKED": {
-                    "summary": "API_KEY_REVOKED",
-                    "value": {
-                      "error": {
-                        "code": "API_KEY_REVOKED",
-                        "message": "API key has been revoked.",
+                        "code": "INVALID_TOKEN",
+                        "message": "Invalid access token.",
                         "request_id": "req_0123456789abcdef"
                       }
                     }
@@ -245,12 +118,12 @@
                   "$ref": "#/components/schemas/ErrorResponse"
                 },
                 "examples": {
-                  "USER_INACTIVE": {
-                    "summary": "USER_INACTIVE",
+                  "INSUFFICIENT_SCOPE": {
+                    "summary": "INSUFFICIENT_SCOPE",
                     "value": {
                       "error": {
-                        "code": "USER_INACTIVE",
-                        "message": "User account is inactive.",
+                        "code": "INSUFFICIENT_SCOPE",
+                        "message": "Token lacks the scope or role required by this service.",
                         "request_id": "req_0123456789abcdef"
                       }
                     }
@@ -258,402 +131,6 @@
                 }
               }
             }
-          }
-        }
-      }
-    },
-    "/v1/keys": {
-      "get": {
-        "tags": [
-          "keys"
-        ],
-        "summary": "List Keys",
-        "operationId": "listKeys",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/KeyInfo"
-                  },
-                  "type": "array",
-                  "title": "Response Listkeys"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                },
-                "examples": {
-                  "API_KEY_MISSING": {
-                    "summary": "API_KEY_MISSING",
-                    "value": {
-                      "error": {
-                        "code": "API_KEY_MISSING",
-                        "message": "Missing API key.",
-                        "request_id": "req_0123456789abcdef"
-                      }
-                    }
-                  },
-                  "API_KEY_INVALID": {
-                    "summary": "API_KEY_INVALID",
-                    "value": {
-                      "error": {
-                        "code": "API_KEY_INVALID",
-                        "message": "Invalid API key.",
-                        "request_id": "req_0123456789abcdef"
-                      }
-                    }
-                  },
-                  "API_KEY_EXPIRED": {
-                    "summary": "API_KEY_EXPIRED",
-                    "value": {
-                      "error": {
-                        "code": "API_KEY_EXPIRED",
-                        "message": "API key has expired.",
-                        "request_id": "req_0123456789abcdef"
-                      }
-                    }
-                  },
-                  "API_KEY_REVOKED": {
-                    "summary": "API_KEY_REVOKED",
-                    "value": {
-                      "error": {
-                        "code": "API_KEY_REVOKED",
-                        "message": "API key has been revoked.",
-                        "request_id": "req_0123456789abcdef"
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Forbidden",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                },
-                "examples": {
-                  "USER_INACTIVE": {
-                    "summary": "USER_INACTIVE",
-                    "value": {
-                      "error": {
-                        "code": "USER_INACTIVE",
-                        "message": "User account is inactive.",
-                        "request_id": "req_0123456789abcdef"
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "tags": [
-          "keys"
-        ],
-        "summary": "Create Key",
-        "operationId": "createKey",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/KeyCreate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/KeyCreatedResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                },
-                "examples": {
-                  "API_KEY_MISSING": {
-                    "summary": "API_KEY_MISSING",
-                    "value": {
-                      "error": {
-                        "code": "API_KEY_MISSING",
-                        "message": "Missing API key.",
-                        "request_id": "req_0123456789abcdef"
-                      }
-                    }
-                  },
-                  "API_KEY_INVALID": {
-                    "summary": "API_KEY_INVALID",
-                    "value": {
-                      "error": {
-                        "code": "API_KEY_INVALID",
-                        "message": "Invalid API key.",
-                        "request_id": "req_0123456789abcdef"
-                      }
-                    }
-                  },
-                  "API_KEY_EXPIRED": {
-                    "summary": "API_KEY_EXPIRED",
-                    "value": {
-                      "error": {
-                        "code": "API_KEY_EXPIRED",
-                        "message": "API key has expired.",
-                        "request_id": "req_0123456789abcdef"
-                      }
-                    }
-                  },
-                  "API_KEY_REVOKED": {
-                    "summary": "API_KEY_REVOKED",
-                    "value": {
-                      "error": {
-                        "code": "API_KEY_REVOKED",
-                        "message": "API key has been revoked.",
-                        "request_id": "req_0123456789abcdef"
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Forbidden",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                },
-                "examples": {
-                  "USER_INACTIVE": {
-                    "summary": "USER_INACTIVE",
-                    "value": {
-                      "error": {
-                        "code": "USER_INACTIVE",
-                        "message": "User account is inactive.",
-                        "request_id": "req_0123456789abcdef"
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Unprocessable Content",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                },
-                "examples": {
-                  "INVALID_REQUEST": {
-                    "summary": "INVALID_REQUEST",
-                    "value": {
-                      "error": {
-                        "code": "INVALID_REQUEST",
-                        "message": "Invalid request.",
-                        "request_id": "req_0123456789abcdef"
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/keys/{key_id}": {
-      "delete": {
-        "tags": [
-          "keys"
-        ],
-        "summary": "Revoke Key",
-        "operationId": "revokeKey",
-        "parameters": [
-          {
-            "name": "key_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Key Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/KeyInfo"
-                }
-              }
-            }
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "examples": {
-                  "API_KEY_MISSING": {
-                    "summary": "API_KEY_MISSING",
-                    "value": {
-                      "error": {
-                        "code": "API_KEY_MISSING",
-                        "message": "Missing API key.",
-                        "request_id": "req_0123456789abcdef"
-                      }
-                    }
-                  },
-                  "API_KEY_INVALID": {
-                    "summary": "API_KEY_INVALID",
-                    "value": {
-                      "error": {
-                        "code": "API_KEY_INVALID",
-                        "message": "Invalid API key.",
-                        "request_id": "req_0123456789abcdef"
-                      }
-                    }
-                  },
-                  "API_KEY_EXPIRED": {
-                    "summary": "API_KEY_EXPIRED",
-                    "value": {
-                      "error": {
-                        "code": "API_KEY_EXPIRED",
-                        "message": "API key has expired.",
-                        "request_id": "req_0123456789abcdef"
-                      }
-                    }
-                  },
-                  "API_KEY_REVOKED": {
-                    "summary": "API_KEY_REVOKED",
-                    "value": {
-                      "error": {
-                        "code": "API_KEY_REVOKED",
-                        "message": "API key has been revoked.",
-                        "request_id": "req_0123456789abcdef"
-                      }
-                    }
-                  }
-                },
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "examples": {
-                  "USER_INACTIVE": {
-                    "summary": "USER_INACTIVE",
-                    "value": {
-                      "error": {
-                        "code": "USER_INACTIVE",
-                        "message": "User account is inactive.",
-                        "request_id": "req_0123456789abcdef"
-                      }
-                    }
-                  }
-                },
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "examples": {
-                  "KEY_NOT_FOUND": {
-                    "summary": "KEY_NOT_FOUND",
-                    "value": {
-                      "error": {
-                        "code": "KEY_NOT_FOUND",
-                        "message": "Key not found.",
-                        "request_id": "req_0123456789abcdef"
-                      }
-                    }
-                  }
-                },
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "examples": {
-                  "LAST_ACTIVE_KEY": {
-                    "summary": "LAST_ACTIVE_KEY",
-                    "value": {
-                      "error": {
-                        "code": "LAST_ACTIVE_KEY",
-                        "message": "Cannot revoke the last active key.",
-                        "request_id": "req_0123456789abcdef"
-                      }
-                    }
-                  }
-                },
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Conflict"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "examples": {
-                  "INVALID_REQUEST": {
-                    "summary": "INVALID_REQUEST",
-                    "value": {
-                      "error": {
-                        "code": "INVALID_REQUEST",
-                        "message": "Invalid request.",
-                        "request_id": "req_0123456789abcdef"
-                      }
-                    }
-                  }
-                },
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Unprocessable Content"
           }
         }
       }
@@ -782,42 +259,12 @@
             "content": {
               "application/json": {
                 "examples": {
-                  "API_KEY_MISSING": {
-                    "summary": "API_KEY_MISSING",
+                  "INVALID_TOKEN": {
+                    "summary": "INVALID_TOKEN",
                     "value": {
                       "error": {
-                        "code": "API_KEY_MISSING",
-                        "message": "Missing API key.",
-                        "request_id": "req_0123456789abcdef"
-                      }
-                    }
-                  },
-                  "API_KEY_INVALID": {
-                    "summary": "API_KEY_INVALID",
-                    "value": {
-                      "error": {
-                        "code": "API_KEY_INVALID",
-                        "message": "Invalid API key.",
-                        "request_id": "req_0123456789abcdef"
-                      }
-                    }
-                  },
-                  "API_KEY_EXPIRED": {
-                    "summary": "API_KEY_EXPIRED",
-                    "value": {
-                      "error": {
-                        "code": "API_KEY_EXPIRED",
-                        "message": "API key has expired.",
-                        "request_id": "req_0123456789abcdef"
-                      }
-                    }
-                  },
-                  "API_KEY_REVOKED": {
-                    "summary": "API_KEY_REVOKED",
-                    "value": {
-                      "error": {
-                        "code": "API_KEY_REVOKED",
-                        "message": "API key has been revoked.",
+                        "code": "INVALID_TOKEN",
+                        "message": "Invalid access token.",
                         "request_id": "req_0123456789abcdef"
                       }
                     }
@@ -834,12 +281,12 @@
             "content": {
               "application/json": {
                 "examples": {
-                  "USER_INACTIVE": {
-                    "summary": "USER_INACTIVE",
+                  "INSUFFICIENT_SCOPE": {
+                    "summary": "INSUFFICIENT_SCOPE",
                     "value": {
                       "error": {
-                        "code": "USER_INACTIVE",
-                        "message": "User account is inactive.",
+                        "code": "INSUFFICIENT_SCOPE",
+                        "message": "Token lacks the scope or role required by this service.",
                         "request_id": "req_0123456789abcdef"
                       }
                     }
@@ -1258,42 +705,12 @@
             "content": {
               "application/json": {
                 "examples": {
-                  "API_KEY_MISSING": {
-                    "summary": "API_KEY_MISSING",
+                  "INVALID_TOKEN": {
+                    "summary": "INVALID_TOKEN",
                     "value": {
                       "error": {
-                        "code": "API_KEY_MISSING",
-                        "message": "Missing API key.",
-                        "request_id": "req_0123456789abcdef"
-                      }
-                    }
-                  },
-                  "API_KEY_INVALID": {
-                    "summary": "API_KEY_INVALID",
-                    "value": {
-                      "error": {
-                        "code": "API_KEY_INVALID",
-                        "message": "Invalid API key.",
-                        "request_id": "req_0123456789abcdef"
-                      }
-                    }
-                  },
-                  "API_KEY_EXPIRED": {
-                    "summary": "API_KEY_EXPIRED",
-                    "value": {
-                      "error": {
-                        "code": "API_KEY_EXPIRED",
-                        "message": "API key has expired.",
-                        "request_id": "req_0123456789abcdef"
-                      }
-                    }
-                  },
-                  "API_KEY_REVOKED": {
-                    "summary": "API_KEY_REVOKED",
-                    "value": {
-                      "error": {
-                        "code": "API_KEY_REVOKED",
-                        "message": "API key has been revoked.",
+                        "code": "INVALID_TOKEN",
+                        "message": "Invalid access token.",
                         "request_id": "req_0123456789abcdef"
                       }
                     }
@@ -1310,12 +727,12 @@
             "content": {
               "application/json": {
                 "examples": {
-                  "USER_INACTIVE": {
-                    "summary": "USER_INACTIVE",
+                  "INSUFFICIENT_SCOPE": {
+                    "summary": "INSUFFICIENT_SCOPE",
                     "value": {
                       "error": {
-                        "code": "USER_INACTIVE",
-                        "message": "User account is inactive.",
+                        "code": "INSUFFICIENT_SCOPE",
+                        "message": "Token lacks the scope or role required by this service.",
                         "request_id": "req_0123456789abcdef"
                       }
                     }
@@ -1632,188 +1049,6 @@
         "type": "object",
         "title": "HealthResponse"
       },
-      "KeyCreate": {
-        "properties": {
-          "name": {
-            "type": "string",
-            "maxLength": 120,
-            "minLength": 1,
-            "title": "Name",
-            "examples": [
-              "production"
-            ]
-          },
-          "expires_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Expires At"
-          }
-        },
-        "type": "object",
-        "required": [
-          "name"
-        ],
-        "title": "KeyCreate"
-      },
-      "KeyCreatedResponse": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "title": "Id"
-          },
-          "name": {
-            "type": "string",
-            "title": "Name"
-          },
-          "key_prefix": {
-            "type": "string",
-            "title": "Key Prefix"
-          },
-          "is_active": {
-            "type": "boolean",
-            "title": "Is Active"
-          },
-          "expires_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Expires At"
-          },
-          "last_used_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Used At"
-          },
-          "revoked_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Revoked At"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
-          },
-          "key": {
-            "type": "string",
-            "title": "Key",
-            "description": "Full API key plaintext — shown exactly once, never stored."
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "name",
-          "key_prefix",
-          "is_active",
-          "expires_at",
-          "last_used_at",
-          "revoked_at",
-          "created_at",
-          "key"
-        ],
-        "title": "KeyCreatedResponse"
-      },
-      "KeyInfo": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "title": "Id"
-          },
-          "name": {
-            "type": "string",
-            "title": "Name"
-          },
-          "key_prefix": {
-            "type": "string",
-            "title": "Key Prefix"
-          },
-          "is_active": {
-            "type": "boolean",
-            "title": "Is Active"
-          },
-          "expires_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Expires At"
-          },
-          "last_used_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Used At"
-          },
-          "revoked_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Revoked At"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "name",
-          "key_prefix",
-          "is_active",
-          "expires_at",
-          "last_used_at",
-          "revoked_at",
-          "created_at"
-        ],
-        "title": "KeyInfo"
-      },
       "LanguageInfo": {
         "properties": {
           "code": {
@@ -1877,11 +1112,15 @@
       },
       "MeResponse": {
         "properties": {
-          "user": {
-            "$ref": "#/components/schemas/UserResponse"
+          "sub": {
+            "type": "string",
+            "title": "Sub",
+            "description": "e-actes user UUID (the token's subject)"
           },
-          "key": {
-            "$ref": "#/components/schemas/KeyInfo"
+          "sid": {
+            "type": "string",
+            "title": "Sid",
+            "description": "device (grant) id the token was issued to"
           },
           "quota": {
             "$ref": "#/components/schemas/QuotaStatus"
@@ -1889,8 +1128,8 @@
         },
         "type": "object",
         "required": [
-          "user",
-          "key",
+          "sub",
+          "sid",
           "quota"
         ],
         "title": "MeResponse"
@@ -2108,22 +1347,6 @@
         ],
         "title": "RecentRequests"
       },
-      "RegistrationResponse": {
-        "properties": {
-          "user": {
-            "$ref": "#/components/schemas/UserResponse"
-          },
-          "api_key": {
-            "$ref": "#/components/schemas/KeyCreatedResponse"
-          }
-        },
-        "type": "object",
-        "required": [
-          "user",
-          "api_key"
-        ],
-        "title": "RegistrationResponse"
-      },
       "UsageInfo": {
         "properties": {
           "native_pages": {
@@ -2305,65 +1528,6 @@
           "bytes_in"
         ],
         "title": "UsageTotals"
-      },
-      "UserCreate": {
-        "properties": {
-          "email": {
-            "type": "string",
-            "maxLength": 320,
-            "minLength": 3,
-            "title": "Email",
-            "examples": [
-              "dev@example.com"
-            ]
-          }
-        },
-        "type": "object",
-        "required": [
-          "email"
-        ],
-        "title": "UserCreate"
-      },
-      "UserResponse": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "title": "Id"
-          },
-          "email": {
-            "type": "string",
-            "title": "Email"
-          },
-          "is_active": {
-            "type": "boolean",
-            "title": "Is Active"
-          },
-          "monthly_credit_limit": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Monthly Credit Limit"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "email",
-          "is_active",
-          "monthly_credit_limit",
-          "created_at"
-        ],
-        "title": "UserResponse"
       },
       "WarningInfo": {
         "properties": {

@@ -10,15 +10,10 @@ from typing import Any
 
 # code -> (http_status, default_message)  — PROMPT §5 error table.
 ERROR_CATALOG: dict[str, tuple[int, str]] = {
-    "API_KEY_MISSING": (401, "Missing API key."),
-    "API_KEY_INVALID": (401, "Invalid API key."),
-    "API_KEY_EXPIRED": (401, "API key has expired."),
-    "API_KEY_REVOKED": (401, "API key has been revoked."),
-    "USER_INACTIVE": (403, "User account is inactive."),
-    "REGISTRATION_DISABLED": (403, "Registration is disabled."),
-    "EMAIL_ALREADY_REGISTERED": (409, "Email is already registered."),
-    "LAST_ACTIVE_KEY": (409, "Cannot revoke the last active key."),
-    "KEY_NOT_FOUND": (404, "Key not found."),
+    # e-actes.app DESIGN.md §2: no detail on which check failed; WWW-Authenticate carries
+    # the DPoP error. The reason stays in the server log.
+    "INVALID_TOKEN": (401, "Invalid access token."),
+    "INSUFFICIENT_SCOPE": (403, "Token lacks the scope or role required by this service."),
     "INVALID_BASE64": (400, "Invalid base64 content."),
     "INVALID_REQUEST": (422, "Invalid request."),
     "INVALID_OPTIONS": (422, "Invalid conversion options."),

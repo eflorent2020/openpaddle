@@ -55,8 +55,8 @@ def test_request_id_filter_uses_contextvar() -> None:
 
 
 def test_configure_logging_formats() -> None:
-    configure_logging(Settings(_env_file=None, log_format="json", api_key_pepper="x"))
+    configure_logging(Settings(_env_file=None, log_format="json"))
     root = logging.getLogger()
     assert isinstance(root.handlers[0].formatter, JsonFormatter)
-    configure_logging(Settings(_env_file=None, log_format="text", api_key_pepper="x"))
+    configure_logging(Settings(_env_file=None, log_format="text"))
     assert not isinstance(logging.getLogger().handlers[0].formatter, JsonFormatter)

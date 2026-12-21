@@ -29,7 +29,6 @@ def peak_mb() -> float:
 def settings() -> Settings:
     return Settings(
         _env_file=None,
-        api_key_pepper="probe-pepper-0123456789abcdef",
         ocr_engine="fake",
         database_url="sqlite:///:memory:",
     )

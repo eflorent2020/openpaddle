@@ -6,15 +6,9 @@ from app.core.exceptions import ERROR_CATALOG, AppError
 
 # PROMPT §5 error table — the contract.
 EXPECTED_STATUSES = {
-    "API_KEY_MISSING": 401,
-    "API_KEY_INVALID": 401,
-    "API_KEY_EXPIRED": 401,
-    "API_KEY_REVOKED": 401,
-    "USER_INACTIVE": 403,
-    "REGISTRATION_DISABLED": 403,
-    "EMAIL_ALREADY_REGISTERED": 409,
-    "LAST_ACTIVE_KEY": 409,
-    "KEY_NOT_FOUND": 404,
+    # e-actes.app DESIGN.md §2 (DPoP-bound access tokens)
+    "INVALID_TOKEN": 401,
+    "INSUFFICIENT_SCOPE": 403,
     "INVALID_BASE64": 400,
     "INVALID_REQUEST": 422,
     "INVALID_OPTIONS": 422,

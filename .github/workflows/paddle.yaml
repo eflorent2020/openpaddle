@@ -27,7 +27,6 @@ jobs:
     env:
       OCR_LANGUAGES: fr,en  # the languages the paddle tests use: fewer models to download
       OCR_MODEL_DIR: ./models
-      API_KEY_PEPPER: ci-paddle-pepper-0123456789abcdef0123456789
     steps:
       - uses: actions/checkout@v7
 

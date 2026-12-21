@@ -4,21 +4,22 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ocr-api"
-version = "0.1.0"
+version = "0.2.0"
 description = "Document-to-Markdown API: DOCX/PDF/images -> GitHub-Flavored Markdown (PaddleOCR PP-StructureV3)"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "LicenseRef-Proprietary"  # commercial SaaS; third-party licenses: README table
 classifiers = ["Private :: Do Not Upload"]
 dependencies = [
-    "fastapi==0.167.0",
+    "fastapi==0.168.3",
     "uvicorn==0.56.0",
-    "python-multipart==0.0.34",
+    "python-multipart==0.0.37",
     "pydantic==2.14.4",
     "pydantic-settings==2.16.4",
     "SQLAlchemy==2.1.10",
     "alembic==1.20.1",
     "anyio==4.16.0",
+    "PyJWT[crypto]==2.15.1",  # ES256 access tokens + DPoP proofs (e-actes.app DESIGN.md §2)
     "python-docx==1.2.0",
     "lxml==6.2.1",
     "pdfplumber==0.11.11",
@@ -38,7 +39,7 @@ dev = [
     "pytest-cov==7.1.0",
     "httpx==0.29.0",
     "ruff==0.17.7",
-    "mypy==2.4.1",
+    "mypy==2.5.0",
     "lxml-stubs==0.5.1",
     "reportlab==5.1.3",  # BSD; fpdf2 is LGPL-3.0-only (ARCHITECTURE R3)
     # BSD; same pin as the paddle stack. The adapter's NumPy handling (live results carry
@@ -83,7 +84,7 @@ addopts = "-m 'not paddle and not e2e' --strict-markers"
 markers = [
     "paddle: opt-in tests running real PP-StructureV3 (pytest -m paddle; needs models)",
     "fake_ocr: run the app with a fake-worker OCR pool (default: OCR_ENGINE=none)",
-    "e2e: tests against a running deployment (pytest -m e2e; needs OCR_E2E_URL + OCR_E2E_KEY)",
+    "e2e: tests against a running deployment (pytest -m e2e; needs OCR_E2E_URL + OCR_E2E_EMAIL + OCR_E2E_PASSWORD, optional OCR_E2E_API)",
 ]
 
 [tool.coverage.run]

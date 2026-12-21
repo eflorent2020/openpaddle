@@ -24,8 +24,7 @@ except ValidationError as exc:
         loc = ".".join(str(part) for part in err["loc"]) or "settings"
         print(f"  - {loc}: {err['msg']}", file=sys.stderr)
     print(
-        "entrypoint: hint: copy .env.example to .env and set API_KEY_PEPPER "
-        '(e.g. python -c "import secrets; print(secrets.token_urlsafe(48))").',
+        "entrypoint: hint: copy .env.example to .env and adjust the values it documents.",
         file=sys.stderr,
     )
     sys.exit(1)

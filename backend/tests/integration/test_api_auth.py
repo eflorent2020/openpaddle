@@ -1,243 +1,265 @@
-"""Auth & user/key endpoint integration tests (Phase 6 gate)."""
+"""DPoP authentication through the API (e-actes.app DESIGN.md §2).
+
+Every refusal is 401 INVALID_TOKEN with `WWW-Authenticate: DPoP error="invalid_token",
+algs="ES256"` and the same message — the client never learns which check failed. A valid
+token without the service scope or an allowed role is 403 INSUFFICIENT_SCOPE.
+"""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+import time
+import uuid
 from typing import Any
 
-import pytest
+import jwt as pyjwt
 from fastapi.testclient import TestClient
 
-from app.core.config import Settings
-from app.main import create_app
+from tests.fixtures.dpop import (
+    ISSUER,
+    RESOURCE,
+    Key,
+    auth_headers,
+    login,
+    mint_token,
+    proof,
+)
+
+ME = f"{RESOURCE}/v1/me"
+WWW_INVALID = 'DPoP error="invalid_token", algs="ES256"'
 
 
-def test_registration_returns_plaintext_once(client: TestClient) -> None:
-    response = client.post("/v1/users", json={"email": "Dev@Example.com"})
-    assert response.status_code == 201
+def assert_invalid_token(response: Any) -> None:
+    assert response.status_code == 401, response.text
     body = response.json()
-    assert body["user"]["email"] == "dev@example.com"  # lowercased
-    key = body["api_key"]
-    assert key["key"].startswith("ocr_")
-    assert key["key_prefix"] in key["key"]
-    assert response.headers["X-Request-ID"]
+    assert body["error"]["code"] == "INVALID_TOKEN"
+    assert body["error"]["message"] == "Invalid access token."  # no detail on the check
+    assert response.headers["WWW-Authenticate"] == WWW_INVALID
+    assert response.headers["Cache-Control"] == "no-store"
+    assert body["error"]["request_id"] == response.headers["X-Request-ID"]
 
 
-def test_registration_duplicate(client: TestClient, registration: dict[str, Any]) -> None:
-    response = client.post("/v1/users", json={"email": "dev@example.com"})
-    assert response.status_code == 409
-    assert response.json()["error"]["code"] == "EMAIL_ALREADY_REGISTERED"
-
-
-def test_registration_invalid_email(client: TestClient) -> None:
-    response = client.post("/v1/users", json={"email": "not-an-email"})
-    assert response.status_code == 422
-    assert response.json()["error"]["code"] == "INVALID_REQUEST"
-
-
-def test_registration_disabled(settings: Settings, migrated_client: Any) -> None:
-    app = create_app(settings.model_copy(update={"registration_enabled": False}))
-    with migrated_client(app) as client:
-        response = client.post("/v1/users", json={"email": "x@y.test"})
-        assert response.status_code == 403
-        assert response.json()["error"]["code"] == "REGISTRATION_DISABLED"
-
-
-def test_me(client: TestClient, auth_headers: dict[str, str]) -> None:
+def test_me_returns_the_token_identity(client: TestClient, auth_headers: dict[str, str]) -> None:
     response = client.get("/v1/me", headers=auth_headers)
-    assert response.status_code == 200
+    assert response.status_code == 200, response.text
     body = response.json()
-    assert body["user"]["email"] == "dev@example.com"
-    assert body["key"]["key_prefix"].startswith("ocr_")
-    assert "key" not in body["key"]  # never the secret
-    assert body["quota"]["monthly_credit_limit"] == 0
-    assert body["quota"]["credits_remaining"] is None
+    identity = client.identity  # type: ignore[attr-defined]
+    assert body["sub"] == identity.sub
+    assert body["sid"] == identity.sid
+    assert body["quota"] == {
+        "monthly_credit_limit": 0,
+        "credits_used_this_month": 0,
+        "credits_remaining": None,
+    }
 
 
-def test_auth_missing(client: TestClient) -> None:
-    response = client.get("/v1/me")
-    assert response.status_code == 401
-    assert response.json()["error"]["code"] == "API_KEY_MISSING"
+def test_missing_authorization(client: TestClient) -> None:
+    assert_invalid_token(client.get("/v1/me"))
 
 
-def test_auth_invalid(client: TestClient) -> None:
-    for value in ("Bearer garbage", "Bearer ocr_deadbeef_secret", "Basic abc"):
-        response = client.get("/v1/me", headers={"Authorization": value})
-        assert response.status_code == 401
-        assert response.json()["error"]["code"] == "API_KEY_INVALID"
-
-
-def test_auth_revoked(client: TestClient, auth_headers: dict[str, str]) -> None:
-    created = client.post("/v1/keys", json={"name": "second"}, headers=auth_headers)
-    assert created.status_code == 201
-    me = client.get("/v1/me", headers=auth_headers).json()
-    revoked = client.delete(f"/v1/keys/{me['key']['id']}", headers=auth_headers)
-    assert revoked.status_code == 200
-    assert revoked.json()["is_active"] is False
-    response = client.get("/v1/me", headers=auth_headers)
-    assert response.status_code == 401
-    assert response.json()["error"]["code"] == "API_KEY_REVOKED"
-
-
-def expire_key(app: Any, key_id: str) -> None:
-    from app.db.models import ApiKey
-
-    with app.state.session_factory() as session:
-        key = session.get(ApiKey, key_id)
-        assert key is not None
-        key.expires_at = datetime.now(UTC) - timedelta(seconds=1)
-        session.commit()
-
-
-def test_auth_expired(client: TestClient, auth_headers: dict[str, str], app: Any) -> None:
-    soon = (datetime.now(UTC) + timedelta(days=1)).isoformat()
-    created = client.post(
-        "/v1/keys", json={"name": "expiring", "expires_at": soon}, headers=auth_headers
+def test_bearer_scheme_refused(client: TestClient, issuer: Any) -> None:
+    """A DPoP-bound token must never be accepted as a bearer token (§2.1)."""
+    identity = login(issuer)
+    response = client.get(
+        "/v1/me",
+        headers={
+            "Authorization": f"Bearer {identity.token}",
+            "DPoP": proof(identity.key, "GET", ME, token=identity.token),
+        },
     )
-    assert created.status_code == 201
-    expire_key(app, created.json()["id"])
-    response = client.get("/v1/me", headers={"Authorization": f"Bearer {created.json()['key']}"})
-    assert response.status_code == 401
-    assert response.json()["error"]["code"] == "API_KEY_EXPIRED"
+    assert_invalid_token(response)
 
 
-def test_auth_inactive_user(client: TestClient, auth_headers: dict[str, str], app: Any) -> None:
-    from app.db.repositories import user_repository
-
-    with app.state.session_factory() as session:
-        user = user_repository.get_by_email(session, "dev@example.com")
-        assert user is not None
-        user_repository.set_active(session, user, False)
-        session.commit()
-    response = client.get("/v1/me", headers=auth_headers)
-    assert response.status_code == 403
-    assert response.json()["error"]["code"] == "USER_INACTIVE"
+def test_garbage_and_other_schemes(client: TestClient) -> None:
+    for value in ("DPoP garbage", "Basic abc", "DPoP", "DPoP " + "x" * 9000):
+        assert_invalid_token(client.get("/v1/me", headers={"Authorization": value}))
 
 
-def test_keys_list_create_revoke(client: TestClient, auth_headers: dict[str, str]) -> None:
-    listed = client.get("/v1/keys", headers=auth_headers)
-    assert listed.status_code == 200
-    keys = listed.json()
-    assert len(keys) == 1
-    assert all("key" not in k and "key_hash" not in k for k in keys)
-
-    created = client.post("/v1/keys", json={"name": "extra"}, headers=auth_headers)
-    assert created.status_code == 201
-    new_key = created.json()
-    assert new_key["key"].startswith("ocr_")
-
-    revoked = client.delete(f"/v1/keys/{new_key['id']}", headers=auth_headers)
-    assert revoked.status_code == 200
-    again = client.delete(f"/v1/keys/{new_key['id']}", headers=auth_headers)
-    assert again.status_code == 200  # idempotent
+def test_valid_token_without_proof(client: TestClient, issuer: Any) -> None:
+    identity = login(issuer)
+    assert_invalid_token(client.get("/v1/me", headers={"Authorization": f"DPoP {identity.token}"}))
 
 
-def test_last_active_key_rule(client: TestClient, auth_headers: dict[str, str]) -> None:
-    me = client.get("/v1/me", headers=auth_headers).json()
-    response = client.delete(f"/v1/keys/{me['key']['id']}", headers=auth_headers)
-    assert response.status_code == 409
-    assert response.json()["error"]["code"] == "LAST_ACTIVE_KEY"
+def test_two_proofs_refused(client: TestClient, issuer: Any) -> None:
+    identity = login(issuer)
+    headers = auth_headers(identity, "GET", ME)
+    response = client.get(
+        "/v1/me",
+        headers=[
+            ("Authorization", headers["Authorization"]),
+            ("DPoP", headers["DPoP"]),
+            ("DPoP", proof(identity.key, "GET", ME, token=identity.token)),
+        ],
+    )
+    assert_invalid_token(response)
 
 
-def test_revoke_other_users_key(client: TestClient, auth_headers: dict[str, str]) -> None:
-    other = client.post("/v1/users", json={"email": "other@example.com"})
-    other_key_id = other.json()["api_key"]["id"]
-    response = client.delete(f"/v1/keys/{other_key_id}", headers=auth_headers)
-    assert response.status_code == 404
-    assert response.json()["error"]["code"] == "KEY_NOT_FOUND"
+def test_proof_is_single_use(client: TestClient, issuer: Any) -> None:
+    identity = login(issuer)
+    headers = auth_headers(identity, "GET", ME)
+    assert client.get("/v1/me", headers=headers).status_code == 200
+    assert_invalid_token(client.get("/v1/me", headers=headers))  # same jti replayed
 
 
-def test_error_envelope_has_request_id(client: TestClient) -> None:
-    response = client.get("/v1/me")
-    assert response.json()["error"]["request_id"] == response.headers["X-Request-ID"]
+def test_proof_htm_htu_ath_bound(client: TestClient, issuer: Any) -> None:
+    identity = login(issuer)
+    token = identity.token
+    wrong = [
+        proof(identity.key, "POST", ME, token=token),  # htm
+        proof(identity.key, "GET", f"{RESOURCE}/v1/usage", token=token),  # htu path
+        proof(identity.key, "GET", "http://testserver/v1/me", token=token),  # htu host
+        proof(identity.key, "GET", ME + "?x=1", token=token),  # htu carries no query
+        proof(identity.key, "GET", ME, token=mint_token(issuer.key, {"sub": "other"})),  # ath
+        proof(identity.key, "GET", ME),  # ath missing
+        proof(identity.key, "GET", ME, token=token, iat=int(time.time()) - 120),  # iat old
+        proof(identity.key, "GET", ME, token=token, iat=int(time.time()) + 120),  # iat future
+    ]
+    for bad in wrong:
+        response = client.get("/v1/me", headers={"Authorization": f"DPoP {token}", "DPoP": bad})
+        assert_invalid_token(response)
 
 
-# ---- review regressions (Phase 6)
+def test_proof_key_must_match_cnf_jkt(client: TestClient, issuer: Any) -> None:
+    identity = login(issuer)
+    other = Key()
+    response = client.get(
+        "/v1/me",
+        headers={
+            "Authorization": f"DPoP {identity.token}",
+            "DPoP": proof(other, "GET", ME, token=identity.token),
+        },
+    )
+    assert_invalid_token(response)
 
 
-def test_key_expiry_must_be_future_and_aware(
-    client: TestClient, auth_headers: dict[str, str]
-) -> None:
-    past = (datetime.now(UTC) - timedelta(days=1)).isoformat()
-    naive = datetime.now().replace(year=2099).isoformat()
-    for value in (past, naive):
-        response = client.post(
-            "/v1/keys", json={"name": "x", "expires_at": value}, headers=auth_headers
+def test_proof_header_and_jwk_rules(client: TestClient, issuer: Any) -> None:
+    identity = login(issuer)
+    token = identity.token
+    private_jwk = {**identity.key.jwk, "d": "not-a-real-private-part"}
+    wrong = [
+        proof(identity.key, "GET", ME, token=token, typ="jwt"),
+        proof(identity.key, "GET", ME, token=token, jwk=private_jwk),
+        proof(identity.key, "GET", ME, token=token, jwk={"kty": "RSA", "n": "x", "e": "AQAB"}),
+        proof(identity.key, "GET", ME, token=token, claims={"jti": ""}),
+    ]
+    for bad in wrong:
+        assert_invalid_token(
+            client.get("/v1/me", headers={"Authorization": f"DPoP {token}", "DPoP": bad})
         )
-        assert response.status_code == 422
-        assert response.json()["error"]["code"] == "INVALID_REQUEST"
 
 
-def test_expired_keys_do_not_count_for_the_last_key_rule(
-    client: TestClient, auth_headers: dict[str, str], app: Any
-) -> None:
-    soon = (datetime.now(UTC) + timedelta(days=1)).isoformat()
-    other = client.post("/v1/keys", json={"name": "b", "expires_at": soon}, headers=auth_headers)
-    expire_key(app, other.json()["id"])
-    me = client.get("/v1/me", headers=auth_headers).json()
-    response = client.delete(f"/v1/keys/{me['key']['id']}", headers=auth_headers)
-    assert response.status_code == 409  # the expired key cannot log in: this is the last one
-    # the expired key itself can always be revoked
-    assert client.delete(f"/v1/keys/{other.json()['id']}", headers=auth_headers).status_code == 200
+def _token_headers(issuer: Any, identity: Any, token: str) -> dict[str, str]:
+    return {
+        "Authorization": f"DPoP {token}",
+        "DPoP": proof(identity.key, "GET", ME, token=token),
+    }
 
 
-def test_concurrent_revokes_keep_one_usable_key(
-    client: TestClient, auth_headers: dict[str, str], app: Any
-) -> None:
-    import threading
-
-    from app.core.exceptions import AppError
-    from app.services import api_key_service
-
-    second = client.post("/v1/keys", json={"name": "second"}, headers=auth_headers).json()
-    me = client.get("/v1/me", headers=auth_headers).json()
-    user_id, ids = me["user"]["id"], [me["key"]["id"], second["id"]]
-    barrier = threading.Barrier(2)
-    outcomes: list[str] = []
-
-    def revoke(key_id: str) -> None:
-        with app.state.session_factory() as session:
-            barrier.wait()
-            try:
-                api_key_service.revoke_key(session, user_id, key_id)
-                outcomes.append("revoked")
-            except AppError as exc:
-                outcomes.append(exc.code)
-
-    threads = [threading.Thread(target=revoke, args=(k,)) for k in ids]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join(timeout=10)
-    assert sorted(outcomes) == ["LAST_ACTIVE_KEY", "revoked"]
-
-
-def test_active_key_cap(settings: Settings, migrated_client: Any) -> None:
-    capped = settings.model_copy(update={"max_api_keys_per_user": 2})
-    with migrated_client(create_app(capped)) as c:
-        key = c.post("/v1/users", json={"email": "cap@example.com"}).json()["api_key"]["key"]
-        headers = {"Authorization": f"Bearer {key}"}
-        assert c.post("/v1/keys", json={"name": "2"}, headers=headers).status_code == 201
-        third = c.post("/v1/keys", json={"name": "3"}, headers=headers)
-        assert third.status_code == 422
-        assert third.json()["error"]["details"] == {"limit": 2}
+def test_token_header_rules(client: TestClient, issuer: Any) -> None:
+    identity = login(issuer)
+    now = int(time.time())
+    payload = {
+        "iss": ISSUER,
+        "sub": identity.sub,
+        "sid": identity.sid,
+        "aud": RESOURCE,
+        "client_id": "eactes-desktop",
+        "exp": now + 300,
+        "scope": "ocr:convert",
+        "roles": ["CUSTOMER"],
+        "cnf": {"jkt": identity.key.thumbprint()},
+    }
+    # typ must be at+jwt; alg must be ES256 (HS256 and none are never followed)
+    for typ in ("jwt", "JWT", "dpop+jwt"):
+        token = mint_token(issuer.key, payload, typ=typ)
+        assert_invalid_token(client.get("/v1/me", headers=_token_headers(issuer, identity, token)))
+    hs256 = pyjwt.encode(
+        payload, "s" * 32, algorithm="HS256", headers={"typ": "at+jwt", "kid": issuer.key.kid}
+    )
+    assert_invalid_token(client.get("/v1/me", headers=_token_headers(issuer, identity, hs256)))
+    # kid missing / unknown
+    no_kid = pyjwt.encode(payload, issuer.key.private, algorithm="ES256", headers={"typ": "at+jwt"})
+    assert_invalid_token(client.get("/v1/me", headers=_token_headers(issuer, identity, no_kid)))
+    unknown_kid = mint_token(issuer.key, payload, kid="not-in-the-jwks")
+    assert_invalid_token(
+        client.get("/v1/me", headers=_token_headers(issuer, identity, unknown_kid))
+    )
 
 
-def test_closed_registration_answers_403_before_validation(settings: Settings) -> None:
-    app = create_app(settings.model_copy(update={"registration_enabled": False}))
-    with TestClient(app) as c:
-        for body in ({"email": "a@b.fr"}, {"nope": 1}, {}):
-            response = c.post("/v1/users", json=body)
-            assert response.status_code == 403
-            assert response.json()["error"]["code"] == "REGISTRATION_DISABLED"
+def test_token_claim_rules(client: TestClient, issuer: Any) -> None:
+    identity = login(issuer)
+    cases = [
+        {"iss": "https://evil.test"},
+        {"aud": "https://mcp.e-actes.app"},
+        {"client_id": "another-client"},
+        {"exp": int(time.time()) - 120},  # beyond the 60 s skew
+        {"nbf": int(time.time()) + 120},
+        {"sub": ""},
+        {"sid": None},
+        {"cnf": {}},
+        {"cnf": {"jkt": ""}},
+    ]
+    for override in cases:
+        token = issuer.access_token(
+            identity.key, sub=identity.sub, sid=identity.sid, claims=override
+        )
+        assert_invalid_token(client.get("/v1/me", headers=_token_headers(issuer, identity, token)))
+    # a token signed by another key (kid published, signature wrong)
+    rogue = Key(kid=issuer.key.kid)
+    token = mint_token(rogue, {"sub": identity.sub}, typ="at+jwt")
+    assert_invalid_token(client.get("/v1/me", headers=_token_headers(issuer, identity, token)))
 
 
-def test_registration_race_maps_to_409(
-    client: TestClient, registration: dict[str, Any], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from app.db.repositories import user_repository
+def test_scope_and_roles_are_403(client: TestClient, issuer: Any) -> None:
+    for scope, roles in (("mcp:tools", ["CUSTOMER"]), ("ocr:convert", ["USER"]), ("", [])):
+        identity = login(issuer, scope=scope, roles=roles)
+        response = client.get("/v1/me", headers=auth_headers(identity, "GET", ME))
+        assert response.status_code == 403, response.text
+        assert response.json()["error"]["code"] == "INSUFFICIENT_SCOPE"
+        assert response.headers["WWW-Authenticate"] == (
+            'DPoP error="insufficient_scope", scope="ocr:convert", algs="ES256"'
+        )
 
-    monkeypatch.setattr(user_repository, "get_by_email", lambda session, email: None)
-    response = client.post("/v1/users", json={"email": "dev@example.com"})
-    assert response.status_code == 409
-    assert response.json()["error"]["code"] == "EMAIL_ALREADY_REGISTERED"
+
+def test_freebie_role_allowed(client: TestClient, issuer: Any) -> None:
+    identity = login(issuer, roles=["USER", "FREEBIE"])
+    assert client.get("/v1/me", headers=auth_headers(identity, "GET", ME)).status_code == 200
+
+
+def test_jwks_rotation(client: TestClient, issuer: Any, jwks_server: Any, app: Any) -> None:
+    """Keys change on every API restart: an unknown kid refetches the JWKS (§2.3),
+    at most once per minute — driven here with a fake monotonic clock."""
+    from app.core.dpop import DpopAuthenticator, DpopConfig, DpopProofs, JwksKeys
+    from tests.fixtures.dpop import Issuer
+
+    fake_clock = [1000.0]
+    config = DpopConfig.from_settings(app.state.settings)
+    app.state.dpop_auth = DpopAuthenticator(
+        config,
+        JwksKeys(config.jwks_url, clock=lambda: fake_clock[0]),
+        DpopProofs(),
+    )
+
+    old_identity = login(issuer)
+    assert client.get("/v1/me", headers=auth_headers(old_identity, "GET", ME)).status_code == 200
+
+    rotated = Issuer(kid=f"rotated-{uuid.uuid4().hex[:8]}")
+    jwks_server.set_jwks(rotated.jwks())
+    try:
+        # less than a minute since the last fetch: the unknown kid is refused, no refetch
+        assert_invalid_token(client.get("/v1/me", headers=auth_headers(login(rotated), "GET", ME)))
+        fake_clock[0] += 61.0
+        new_identity = login(rotated)
+        assert (
+            client.get("/v1/me", headers=auth_headers(new_identity, "GET", ME)).status_code == 200
+        )
+        # the old kid is gone from the JWKS; the refetch just happened: refused again
+        assert_invalid_token(client.get("/v1/me", headers=auth_headers(old_identity, "GET", ME)))
+    finally:
+        jwks_server.set_jwks(issuer.jwks())
+
+
+def test_convert_requires_auth(client: TestClient) -> None:
+    response = client.post(
+        "/v1/convert", files={"file": ("x.docx", b"x", "application/octet-stream")}
+    )
+    assert_invalid_token(response)

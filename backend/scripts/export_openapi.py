@@ -21,7 +21,6 @@ def build_spec() -> dict:
     settings = Settings(
         _env_file=None,
         app_env="development",
-        api_key_pepper="export-pepper-0123456789abcdef",
         ocr_engine="none",
         database_url="sqlite:///./data/openapi-export.db",
     )

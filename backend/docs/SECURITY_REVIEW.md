@@ -4,6 +4,9 @@ Date: 2026-12-11 · Scope: full application code at Phase 8 · Method: item-by-i
 PROMPT §4 against the implementation, plus targeted tests and measured resource probes.
 Verdicts: ✅ implemented & tested · ⚠️ implemented with documented caveat · 🔧 fixed in this phase ·
 ❗ open finding (needs a decision, §6).
+**Update 2026-12-21:** authentication changed from API keys to e-actes DPoP-bound ES256 tokens
+(e-actes.app `DESIGN.md` §2). §2 is rewritten for the new design; key/pepper/registration
+findings below are marked superseded, kept for the audit history.
 
 ## 1. Input detection & limits
 
@@ -20,31 +23,37 @@ Verdicts: ✅ implemented & tested · ⚠️ implemented with documented caveat 
 | PDF page count + per-page pixel budget before rasterizing | ✅ | `classifier.py` (limits before heavy work, 413 with counts), `rasterizer.py` (DPI scaled down to fit `PDF_RASTER_MAX_PIXELS`, warning); measured below |
 | `.docm` / `.doc` / encrypted / IRM rejection | ✅ | `safety.py::check_docx_package` (vbaProject/macroEnabled content types, OLE signature); PDF empty-password attempt then `PDF_ENCRYPTED` (pdfium err code 4); tests |
 
-## 2. API keys & auth
+## 2. Auth (e-actes DPoP tokens — supersedes the Phase 8 API-key audit)
+
+Contract: e-actes.app `DESIGN.md` §2 · implementation: `core/dpop.py`, `api/dependencies.py` ·
+tests mint **real** ES256 tokens/proofs (`tests/fixtures/dpop.py`) against a local `JwksServer`.
 
 | Item | Verdict | Evidence |
 |---|---|---|
-| `secrets.token_urlsafe`; format `{prefix}{public_id}_{secret}` | ✅ | `core/security.py` — public_id is 8 **hex** chars (no `_`, unambiguous lookup), secret 43 url-safe chars |
-| Store `key_prefix` + HMAC-SHA256(pepper, full key); never the secret | ✅ | `api_key_repository`, `api_key_service.create_key`; DB schema has no secret column |
-| Prefix lookup + `hmac.compare_digest` | ✅ | `api_key_service.authenticate`; constant-time compare |
-| Plaintext shown exactly once | ✅ | Registration + key creation responses only; CLI prints once; list/me never include it (tests assert absence) |
-| Pepper required outside development, ≥32 chars, SecretStr | ✅ | `config.py` validators; never in repr/logs |
-| Expiry / revocation / inactive user / last-active-key | ✅ | 401 `API_KEY_EXPIRED`/`API_KEY_REVOKED`, 403 `USER_INACTIVE`, 409 `LAST_ACTIVE_KEY`; idempotent revoke; tests |
-| `last_used_at` throttled ≤1/min/key | ✅ | In-memory monotonic cache in `api_key_service` (single-worker assumption documented) |
-| No DB session open during conversion | ✅ | `require_auth` opens/closes its own short session; usage recorded after processing in separate short transactions |
+| Offline ES256 verification of the access token (`typ` `at+jwt`); no DB, no shared secret | ✅ | `DpopAuthenticator`: PyJWT `decode(algorithms=["ES256"], audience=AUTH_RESOURCE, issuer=AUTH_ISSUER, leeway=60)`, requires `exp/iss/aud/sub/sid/client_id/cnf`; `client_id` must equal `AUTH_CLIENT_ID` |
+| `Bearer` never accepted | ✅ | `_access_token` requires the `DPoP` scheme — a bound token presented as bearer is refused |
+| JOSE header checked **before any key lookup** | ✅ | `_token_header`: `alg` exactly ES256, `typ` exactly `at+jwt`, `kid` present; `none`, HS256 and embedded `jwk`/`jku`/`x5u` ignored, never followed |
+| JWKS fail-closed | ✅ | `JwksKeys`: cache ≤10 min, unknown-`kid` refetch ≤1/min, fetch outside the lock; a failed fetch keeps the last good set ≤ 1 h, then refuses all (unknown keys refused, never accepted); only **public P-256** keys with a `kid` are parsed |
+| Proof: exactly one `DPoP` header, `typ` `dpop+jwt`, ES256, public P-256 `jwk`, valid signature | ✅ | `DpopProofs._only_proof/_header/_public_p256/_claims` (a private `d` member is rejected) |
+| Proof bound to the request: `htm`/`htu`/`iat` ±60 s/`ath` | ✅ | `DpopProofs.verify`; `htu` = `AUTH_RESOURCE` + path (no query; no `Host`/`X-Forwarded-*` header trusted); `iat` window checked by us both ways (PyJWT's future-`iat` check, which has no leeway, is off) |
+| Proof bound to the token: RFC 7638 thumbprint = `cnf.jkt` | ✅ | `_thumbprint` (canonical crv/kty/x/y JWK, sha256, base64url) compared to the token's `cnf.jkt` |
+| Single-use `jti`, bounded replay set | ✅ | In-memory set, 5 min retention, pruned ≤1/min, capped at 50 000 entries — full → refuse (closed, never open) |
+| Scope + role authorization | ✅ | `_check_scope_and_roles`: `ocr:convert` + `CUSTOMER`/`FREEBIE`, else 403 `INSUFFICIENT_SCOPE` with the scope in `WWW-Authenticate` |
+| 401 without detail; token/proof never logged; no secret stored by this service | ✅ | `_invalid_token` returns a generic `INVALID_TOKEN` + `WWW-Authenticate: DPoP error="invalid_token", algs="ES256"`; the reason is a debug-log string only. No users/api_keys tables (migration `f3a91c2d7b58`), no pepper in `.env` |
+| No DB session open during conversion | ✅ | `require_auth` is fully offline (no session); usage recorded after processing in separate short transactions |
 | Request IDs server-generated | ✅ | `api/middleware.py`: uuid4 per request; client-supplied IDs only a sanitized log hint (`[A-Za-z0-9._-]{1,64}`), never the response/DB key — prevents replay/log injection |
 
 ## 3. Output & information hygiene
 
 | Item | Verdict | Evidence |
 |---|---|---|
-| Never log keys, file contents, extracted text | ✅ | Audit of all `logger.*` call sites: structured event names + safe extras only (sizes, timings, codes, labels). Tracebacks go to server logs only (`logger.exception`), never responses |
+| Never log tokens/proofs, file contents, extracted text | ✅ | Audit of all `logger.*` call sites: structured event names + safe extras only (sizes, timings, codes, labels; DPoP denials log a reason string, never the token or proof). Tracebacks go to server logs only (`logger.exception`), never responses |
 | Errors: no stack traces/paths/library/model names | ✅ | Static catalog messages (`core/exceptions.py`); validation details stripped to `loc/msg/type` (no input values — tested with a secret); catch-all 500 sanitized |
 | Every response has `X-Request-ID` (incl. errors) | ✅ | Middleware + error handlers; tested |
 | Link schemes in output allowlisted | ✅ | `escape.py::safe_href` — browser-style parsing (entity-decoded, control-stripped, case-insensitive): `javascript:`/`data:`/`vbscript:`/`file:`/relative → dropped + `LINK_SCHEME_REMOVED` warning; `http/https/mailto/#` kept |
 | CORS off by default; configurable allowlist | ✅ | `CORS_ORIGINS=[]`; expose-headers limited to the documented `X-*` set |
 | Docs disabled in production | ✅ | `DOCS_ENABLED` env-resolved (false in production) |
-| CSRF | ✅ n/a | Bearer-header auth, no cookies/sessions |
+| CSRF | ✅ n/a | DPoP-header auth (`Authorization: DPoP` + a per-request proof), no cookies/sessions |
 | SQL injection | ✅ | SQLAlchemy Core/ORM parameterized throughout; no raw SQL strings |
 | Pickle IPC | ⚠️ | Worker pipes pickle IR dataclasses — **trusted internal processes only**; never unpickle external data (documented in `pool.py`) |
 | HTML output (`html_allowed=true`) | ⚠️ | Emitted HTML tables/`<u>` are produced from escaped text; **downstream renderers (Angular) must still sanitize** — documented in README limitations |
@@ -57,7 +66,7 @@ Verdicts: ✅ implemented & tested · ⚠️ implemented with documented caveat 
 | Bounded admission (`OCR_QUEUE_MAX`, `OCR_QUEUE_WAIT_SECONDS`) → 503 + Retry-After | ✅ | FIFO lease waiters; never unbounded; tests |
 | Crash-loop → unhealthy, `/readyz` red | ✅ | ≥3 **crashes**/60 s (deadline kills and recycles excluded, so slow documents cannot take the pool down); respawn backoff 0/1/2/4…60 s; self-recovery when a worker reports ready; while unhealthy, OCR requests get 503 "OCR is temporarily unavailable" + `Retry-After: 30` 🔧 (was a misleading "queue is full") |
 | Native work bounded, off the event loop | ✅ | Service `BoundedSemaphore(NATIVE_MAX_CONCURRENCY)` around CPU-bound sections only; route runs convert via `anyio.to_thread`; OCR waits never hold a native slot |
-| Rate limiting + quota pre-check | ⚠️❗ | Fixed window per key on `/v1/convert` (429 + Retry-After); quota estimate checked **before OCR** (402, unbilled failure record); single-worker assumption documented, Redis-ready interface. Open: concurrent requests can overshoot the quota, the PDF check runs after native extraction, other endpoints are not rate-limited (§6 O1–O4) |
+| Rate limiting + quota pre-check | ⚠️❗ | Fixed window per account (token `sub`) on `/v1/convert` (429 + Retry-After); quota estimate checked **before OCR** (402, unbilled failure record); single-worker assumption documented, Redis-ready interface. Open: concurrent requests can overshoot the quota, the PDF check runs after native extraction, other endpoints are not rate-limited (§6 O1–O4) |
 | Graceful shutdown | ✅ | uvicorn `--timeout-graceful-shutdown 30`, tini PID 1, pool shutdown message + terminate; **SIGTERM test added** (`test_sigterm.py`: real server, clean exit 0 + `shutdown_complete`) |
 | Workers never download models | ✅ | Manifest fingerprint verified **before** paddle import; fail-fast tested (`test_fail_fast_missing_manifest`, <20 s, no network) |
 
@@ -86,6 +95,8 @@ the main API-process spike; `MAX_IMAGE_PIXELS` is configurable downward for smal
    worse, an operator who forgot `API_KEY_PEPPER` got the 60-char comment text as the pepper,
    which passes the ≥32-char check. Comments moved to their own line; a test forbids the
    pattern (`test_env_example_has_no_inline_comment_after_empty_value`).
+   *Superseded in part by the e-actes DPoP auth change: `API_KEY_PEPPER` and
+   `REGISTRATION_ENABLED` no longer exist; the empty-value comment rule and its test remain.*
 1. 🔧 SIGTERM test: uvicorn ≥ 0.29 completes the graceful shutdown and then re-raises the
    signal (exit status −15 by design); the test now asserts the shutdown path ran
    (`Application shutdown complete` + our `shutdown_complete`) instead of exit code 0.
@@ -101,7 +112,7 @@ the main API-process spike; `MAX_IMAGE_PIXELS` is configurable downward for smal
 | O1 | Quota pre-check is read-then-record: concurrent requests all see the same month-to-date total | a user near the limit can overshoot it by (concurrent requests × estimate) | in-memory per-user reservation (valid with one worker, like the limiter); row lock on PostgreSQL |
 | O2 | DOCX embedded images that fail to decode are still counted as OCR pages | billed credits for pages never OCR'd | count only images actually sent to the engine |
 | O3 | PDF quota check runs after full native extraction | an over-quota user still costs up to 100 pages of native CPU per request (bounded by the rate limit) | split `plan()` (classification) from `execute()` as ARCHITECTURE §2 describes |
-| O4 | Only `/v1/convert` is rate-limited; registration and failed auth are unlimited | `/v1/usage` aggregations and open registration can be hammered | apply the limiter to all keyed routes; per-IP limit (or proxy limit) on `/v1/users` and auth failures |
+| O4 | Only `/v1/convert` is rate-limited; failed auth is unlimited (registration removed by the DPoP auth change) | `/v1/usage` aggregations can be hammered; failed DPoP checks cost ES256 CPU but no DB | apply the limiter to all token routes; per-IP limit (or proxy limit) on auth failures |
 | O5 | Failures before body parsing (413, bad base64/JSON/multipart) are not usage-recorded | incomplete diagnostics | record in the route's outer error path |
 
 ## 7. Residual risks / deployment notes (accepted, documented)
@@ -112,7 +123,8 @@ the main API-process spike; `MAX_IMAGE_PIXELS` is configurable downward for smal
   `--workers 1` (stated in code + README); Redis interface ready.
 - **Best-effort usage recording**: a DB outage at record time loses one metering row
   (logged, never masks the response).
-- **Pepper rotation invalidates all keys** (config comment); plan re-issuance.
+- ~~Pepper rotation invalidates all keys~~ — superseded by the e-actes DPoP auth change:
+  no pepper exists; signing keys rotate at the issuer (JWKS, daily) and tokens live ≤ 5 min.
 - **SQLite on local disk only** (WAL requires POSIX locks); Litestream/`.backup` for backups.
 - **Paddle pin 3.2.2**: upgrade only after upstream oneDNN fix (PR #79916) + re-run the
   paddle gate; model revisions should be baked/snapshotted for deterministic output.

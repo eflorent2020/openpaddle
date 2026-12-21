@@ -15,6 +15,7 @@ from app.engines.pool import OcrWorkerPool, PoolConfig
 from app.main import create_app
 from app.services.conversion_service import ConversionService
 from tests.fixtures.docx_builders import build_runs, png_bytes
+from tests.fixtures.dpop import RESOURCE, Issuer, auth_headers, login
 from tests.fixtures.pdf_builders import (
     build_pdf_encrypted,
     build_pdf_headings,
@@ -200,44 +201,40 @@ def test_disabled_submodule(client: TestClient, auth_headers: dict[str, str]) ->
     assert response.json()["error"]["code"] == "INVALID_OPTIONS"
 
 
-def test_file_too_large_multipart(settings: Settings, migrated_client: Any) -> None:
+def test_file_too_large_multipart(settings: Settings, migrated_client: Any, issuer: Issuer) -> None:
     app = create_app(settings.model_copy(update={"max_upload_size_mb": 1}))
     with migrated_client(app) as client:
-        reg = client.post("/v1/users", json={"email": "big@example.com"}).json()
-        headers = {"Authorization": f"Bearer {reg['api_key']['key']}"}
-        response = convert_multipart(client, headers, b"\0" * (2 * 1024 * 1024), "big.bin")
+        client.identity = login(issuer)
+        response = convert_multipart(client, {}, b"\0" * (2 * 1024 * 1024), "big.bin")
         assert response.status_code == 413
         assert response.json()["error"]["code"] == "FILE_TOO_LARGE"
 
 
-def test_file_too_large_json(settings: Settings, migrated_client: Any) -> None:
+def test_file_too_large_json(settings: Settings, migrated_client: Any, issuer: Issuer) -> None:
     app = create_app(settings.model_copy(update={"max_upload_size_mb": 1}))
     with migrated_client(app) as client:
-        reg = client.post("/v1/users", json={"email": "big@example.com"}).json()
-        headers = {"Authorization": f"Bearer {reg['api_key']['key']}"}
-        response = convert_json(client, headers, b"\0" * (2 * 1024 * 1024), "big.bin")
+        client.identity = login(issuer)
+        response = convert_json(client, {}, b"\0" * (2 * 1024 * 1024), "big.bin")
         assert response.status_code == 413
         assert response.json()["error"]["code"] == "FILE_TOO_LARGE"
 
 
-def test_too_many_ocr_pages(settings: Settings, migrated_client: Any) -> None:
+def test_too_many_ocr_pages(settings: Settings, migrated_client: Any, issuer: Issuer) -> None:
     app = create_app(settings.model_copy(update={"max_pages_ocr": 0}))
     with migrated_client(app) as client:
-        reg = client.post("/v1/users", json={"email": "pages@example.com"}).json()
-        headers = {"Authorization": f"Bearer {reg['api_key']['key']}"}
-        response = convert_json(client, headers, build_pdf_scanned(), "scan.pdf")
+        client.identity = login(issuer)
+        response = convert_json(client, {}, build_pdf_scanned(), "scan.pdf")
         assert response.status_code == 413
         assert response.json()["error"]["code"] == "DOCUMENT_TOO_MANY_PAGES"
 
 
-def test_ocr_disabled_server(settings: Settings, migrated_client: Any) -> None:
+def test_ocr_disabled_server(settings: Settings, migrated_client: Any, issuer: Issuer) -> None:
     app = create_app(settings.model_copy(update={"ocr_engine": "none"}))
     with migrated_client(app) as client:
-        reg = client.post("/v1/users", json={"email": "native@example.com"}).json()
-        headers = {"Authorization": f"Bearer {reg['api_key']['key']}"}
-        native = convert_json(client, headers, build_pdf_headings(), "h.pdf")
+        client.identity = login(issuer)
+        native = convert_json(client, {}, build_pdf_headings(), "h.pdf")
         assert native.status_code == 200  # native path works without OCR
-        scanned = convert_json(client, headers, build_pdf_scanned(), "scan.pdf")
+        scanned = convert_json(client, {}, build_pdf_scanned(), "scan.pdf")
         assert scanned.status_code == 422
         assert scanned.json()["error"]["code"] == "INVALID_OPTIONS"
 
@@ -306,7 +303,9 @@ def test_convert_requires_auth(client: TestClient) -> None:
 # ---- review regressions (Phase 6)
 
 
-def test_chunked_multipart_is_cut_at_the_limit(settings: Settings, migrated_client: Any) -> None:
+def test_chunked_multipart_is_cut_at_the_limit(
+    settings: Settings, migrated_client: Any, issuer: Issuer
+) -> None:
     """No Content-Length: the server must stop pulling the body near the limit instead of
     spooling it all. Driven at the ASGI level (TestClient buffers whole bodies)."""
     app = create_app(settings.model_copy(update={"max_upload_size_mb": 1}))
@@ -314,8 +313,8 @@ def test_chunked_multipart_is_cut_at_the_limit(settings: Settings, migrated_clie
     sent: list[dict[str, Any]] = []
 
     with migrated_client(app) as client:
-        reg = client.post("/v1/users", json={"email": "stream@example.com"}).json()
-        key = reg["api_key"]["key"]
+        identity = login(issuer)
+        dpop = auth_headers(identity, "POST", f"{RESOURCE}/v1/convert")
         head = (
             b'--XX\r\nContent-Disposition: form-data; name="file"; filename="a.pdf"\r\n'
             b"Content-Type: application/pdf\r\n\r\n"
@@ -345,7 +344,8 @@ def test_chunked_multipart_is_cut_at_the_limit(settings: Settings, migrated_clie
             "root_path": "",
             "headers": [
                 (b"host", b"testserver"),
-                (b"authorization", f"Bearer {key}".encode()),
+                (b"authorization", dpop["Authorization"].encode()),
+                (b"dpop", dpop["DPoP"].encode()),
                 (b"content-type", b"multipart/form-data; boundary=XX"),
                 (b"transfer-encoding", b"chunked"),
             ],

@@ -15,7 +15,7 @@ Internet ──443──► Caddy (shared, already on the host; owns ports 80/44
                     ▼
    /opt/ocr  (Compose project "ocr")
      api  ── alias ocr-api, port 8000 inside the network only, NO published port
-       ├─ volume ocr_data    SQLite (users, keys, usage)
+       ├─ volume ocr_data    SQLite (usage history)
        └─ volume ocr_models  PaddleOCR models
 ```
 
@@ -63,7 +63,8 @@ ssh root@poney.pianoml.org 'OCR_IMAGE_TAG=1.0.0 bash -s' < backend/deploy/instal
 The script does the following, in order:
 1. Checks the prerequisites below: the proxy hook, the network, the Caddy container, and that
    DNS points at this host.
-2. Writes `/opt/ocr` and creates `.env` once (pepper generated, `chmod 600`). On later runs it
+2. Writes `/opt/ocr` and creates `.env` once (`chmod 600`; no secret to generate — auth is
+   verified against the e-actes API's public JWKS). On later runs it
    only updates `OCR_IMAGE`.
 3. Runs `docker compose pull && up -d --no-build`.
 4. Downloads the OCR models if they are missing.
@@ -87,9 +88,9 @@ cp .env.example .env && chmod 600 .env
 #      COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml
 #      COMPOSE_PROFILES=cpu
 #      EDGE_NETWORK=pianoml-edge
-#      API_KEY_PEPPER=<python3 -c "import secrets; print(secrets.token_urlsafe(48))">
-#    APP_ENV is forced to production by docker-compose.prod.yml. Keep the pepper safe: changing it
-#    invalidates every API key.
+#    APP_ENV is forced to production by docker-compose.prod.yml. Auth needs no local secret:
+#    tokens are issued by the e-actes API (AUTH_ISSUER, default https://api.e-actes.app) and
+#    verified offline against its public JWKS.
 
 # 3. Build and start (the entrypoint checks the configuration and migrates the database)
 docker compose build
@@ -127,6 +128,26 @@ Migrations run automatically at container start (`alembic upgrade head` in the e
 The host prunes unused images older than a week, so old builds disappear on their own; the running
 image is never removed.
 
+### Automatic deploy (systemd timer)
+
+`backend/deploy/autodeploy.sh` is installed as `/usr/local/sbin/ocr-autodeploy` by step 7 of
+`backend/deploy/install.sh`, with `ocr-autodeploy.timer` waking it every 3 minutes. A run pulls `OCR_IMAGE`,
+recreates `api` only when its container does not run the image the tag now points to, and waits for the container
+to become healthy — which is the image's own `HEALTHCHECK` on `/readyz`, with its 90 s start period for the model
+load. There is no readiness command here because the image carries no curl.
+
+**Only images move.** Compose files, `.env`, the Caddy site and the model volume still go through
+`backend/deploy/install.sh`. `:main` moves on every merge to `main`, so the timer deploys each merged pull request;
+`OCR_IMAGE_TAG=X.Y.Z` pins the host instead.
+
+```bash
+systemctl start ocr-autodeploy.service                          # deploy now, without waiting for the tick
+journalctl -u ocr-autodeploy.service -f                         # follow a run
+DRY_RUN=1 /usr/local/sbin/ocr-autodeploy                        # pull and report, change nothing
+echo 'ENABLED=0' >> /opt/ocr/autodeploy.env                     # kill switch, no unit change
+systemctl disable --now ocr-autodeploy.timer                    # stop checking entirely
+```
+
 ## Operations
 
 - **Logs:** `docker compose logs -f api` (JSON lines; the host rotates container logs).
@@ -139,8 +160,10 @@ image is never removed.
     "import sqlite3; s=sqlite3.connect('/app/data/app.db'); d=sqlite3.connect('/app/data/backup.db'); s.backup(d); d.close()"
   docker compose cp api:/app/data/backup.db ./ocr-$(date +%F).db && docker compose exec -T api rm /app/data/backup.db
   ```
-- **Users and keys:** registration is off in production. Users are created with the admin CLI
-  (`docker compose exec api python -m app.cli create-user …`, Phase 6).
+- **Identity and roles:** accounts, devices and revocation are managed in the e-actes API
+  (www.e-actes.app), not here. A user needs the `CUSTOMER` or `FREEBIE` role to convert.
+  On a local e-actes stack, give a test user access with
+  `UPDATE eactes.app_user SET roles='{USER,CUSTOMER}' WHERE email='…'` (see DESIGN.md §3).
 - **Models (Phase 5):** downloaded once into `ocr_models` with
   `docker compose exec api python -m app.cli download-models`; workers never download on their own
   (ARCHITECTURE §6.2). Re-run it after changing `OCR_LANGUAGES`, `OCR_PRELOAD_LANGUAGES`, an
@@ -161,9 +184,12 @@ cd /opt/ocr && docker compose down            # add -v to delete the data and mo
 - Only Caddy is exposed; the API container has no published port (see above).
 - The shared network is flat: containers on it can reach each other's internal ports. Nothing on our
   side listens anywhere but 8000, and the database is a file inside our volume.
-- `.env` holds the pepper: `chmod 600`, never committed, backed up separately from the data.
+- `.env` no longer holds a secret (auth is verified against the e-actes API's public JWKS);
+  it stays `chmod 600` and never committed as a matter of hygiene.
+- The DPoP proof's `htu` must equal `AUTH_RESOURCE` + the request path: no `Host` or
+  `X-Forwarded-*` header is trusted for it. `AUTH_RESOURCE` must be the public URL clients call.
 - Caddy forwards the client address in `X-Forwarded-For`; the API does not use it (rate limits are
-  per API key).
+  per account, from the token's `sub`).
 
 ## Checking a deployment end to end
 
@@ -174,20 +200,23 @@ each deploy:
 gh workflow run e2e.yaml --repo eflorent2020/openpaddle && gh run watch --repo eflorent2020/openpaddle
 ```
 
-It uses the repository secret `OCR_E2E_KEY`, which holds the key of the `e2e@e-actes.app`
-account, and the repository variable `OCR_E2E_URL`. To point it at another deployment, pass
-`-f url=https://…`. To rotate the key: `create-key --email e2e@e-actes.app --name ci` on the host,
-then `gh secret set OCR_E2E_KEY`; finally revoke the old key with `revoke-key`.
+It uses the repository secrets `OCR_E2E_EMAIL`/`OCR_E2E_PASSWORD` (the dedicated
+`e2e@e-actes.app` account on the e-actes API, role `CUSTOMER` or `FREEBIE`) and the repository
+variable `OCR_E2E_URL`; `OCR_E2E_API` (optional, default `https://api.e-actes.app`) selects the
+e-actes API. The suite signs in, approves a device named `e2e-ci` through the OAuth consent
+API, and revokes it at the end. To point it at another deployment, pass `-f url=https://…`.
+To rotate the credentials: change the account's password on www.e-actes.app (this also revokes
+its devices), then `gh secret set OCR_E2E_PASSWORD`.
 
 **Locally:**
 
 ```bash
-OCR_E2E_URL=https://ocr.e-actes.app OCR_E2E_KEY=<key of the e2e account> \
+OCR_E2E_URL=https://ocr.e-actes.app OCR_E2E_EMAIL=e2e@e-actes.app OCR_E2E_PASSWORD=<password> \
   .venv/bin/pytest -m e2e -s tests/e2e
 ```
 
-Use the dedicated `e2e@e-actes.app` account, created with `create-user`, so its credits stay apart
-from real users.
+Use the dedicated `e2e@e-actes.app` account (role `CUSTOMER` or `FREEBIE` on the e-actes API),
+so its credits stay apart from real users.
 
 First run on poney (2026-12-11, CPU image `69c034d`, `OCR_CPUS=6`): 13/13 tests passed.
 
