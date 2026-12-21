@@ -1,0 +1,13 @@
+# ocr.e-actes.app: check for new images every 3 minutes (deploy/systemd/ocr-autodeploy.service).
+# Enabled by deploy/install.sh. To stop deploying automatically: systemctl disable --now ocr-autodeploy.timer,
+# or keep the timer and write ENABLED=0 in /opt/ocr/autodeploy.env.
+[Unit]
+Description=ocr.e-actes.app: check for new images every 3min
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=3min
+RandomizedDelaySec=30s
+
+[Install]
+WantedBy=timers.target

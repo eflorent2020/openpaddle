@@ -2,13 +2,15 @@ name: Build and publish images
 
 # CI first, then the CPU image is built, smoke tested in the runner's daemon and only then
 # pushed to GHCR. Tags:
+#   push to develop -> :develop, :sha-<12>
 #   push to main  -> :main, :sha-<12>
-#   tag vX.Y.Z    -> :X.Y.Z, :X.Y, :latest, :sha-<12>
+#   tag vX.Y.Z    -> :X.Y.Z, :X.Y, :latest, :sha-<12>   (X.Y.Z-beta.N: only :X.Y.Z-beta.N)
+#   (release tags are created by release.yaml, which dispatches this workflow on them)
 # The GPU image (~8 GB) is manual only: workflow_dispatch with gpu=true -> :gpu-<branch|tag>,
 # :gpu-sha-<12>.
 on:
   push:
-    branches: [main]
+    branches: [develop, main]
     tags: ["v*.*.*"]  # path filters do not apply to tag pushes: releases always build
     paths:
       - "backend/**"
@@ -24,7 +26,7 @@ on:
 permissions:
   contents: read
 
-# A newer push to main supersedes an in-flight build, so an older run can never finish last
+# A newer push supersedes an in-flight build, so an older run can never finish last
 # and leave :main pointing at stale code. Release tags are never cancelled.
 concurrency:
   group: build-${{ github.ref }}
@@ -68,9 +70,10 @@ jobs:
           tags="${image}:sha-${SHA:0:12}"
           if [ "$REF_TYPE" = tag ]; then
             version="${REF_NAME#v}"
-            tags="${tags},${image}:${version},${image}:${version%.*},${image}:latest"
-          elif [ "$REF_NAME" = main ]; then
-            tags="${tags},${image}:main"
+            tags="${tags},${image}:${version}"
+            case "$version" in *-*) ;; *) tags="${tags},${image}:${version%.*},${image}:latest" ;; esac
+          elif [ "$REF_NAME" = main ] || [ "$REF_NAME" = develop ]; then
+            tags="${tags},${image}:${REF_NAME}"
           fi
           {
             echo "image=${image}"
