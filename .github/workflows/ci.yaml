@@ -39,6 +39,7 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - name: Source branch allowed for this target
+        working-directory: .  # no checkout here: backend/ does not exist
         env:
           EVENT: ${{ github.event_name }}
           HEAD: ${{ github.head_ref || github.ref_name }}
