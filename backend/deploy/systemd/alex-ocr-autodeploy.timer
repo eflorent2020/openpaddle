@@ -1,5 +1,5 @@
-# ocr.alex-app.fr: check for new images every 3 minutes (deploy/systemd/ocr-autodeploy.service).
-# Enabled by deploy/install.sh. To stop deploying automatically: systemctl disable --now ocr-autodeploy.timer,
+# ocr.alex-app.fr: check for new images every 3 minutes (deploy/systemd/alex-ocr-autodeploy.service).
+# Enabled by deploy/install.sh. To stop deploying automatically: systemctl disable --now alex-ocr-autodeploy.timer,
 # or keep the timer and write ENABLED=0 in /opt/alex/alex_ocr/autodeploy.env.
 [Unit]
 Description=ocr.alex-app.fr: check for new images every 3min

@@ -71,7 +71,9 @@ jobs:
             'import json, sys; d = json.load(sys.stdin); print("ocr:", d["ocr"]["available"], [l["code"] for l in d["languages"]])'
 
       - name: E2E suite
-        run: .venv/bin/pytest -m e2e -s -p no:cacheprovider --no-cov tests/e2e 2>&1 | tee e2e.log
+        run: |
+          set -o pipefail  # the job fails with pytest, not with tee
+          .venv/bin/pytest -m e2e -s -p no:cacheprovider --no-cov tests/e2e 2>&1 | tee e2e.log
 
       - name: Summary
         if: always()

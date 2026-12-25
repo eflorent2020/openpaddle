@@ -37,10 +37,13 @@ def test_mixed_hybrid_pages() -> None:
     assert result.document.metadata.format == "pdf"
 
 
-def test_symbol_garbled_warning_stays_native() -> None:
+def test_unmapped_glyphs_repaired_from_pdfium_stays_native() -> None:
+    # pdfminer reads the Helvetica bullets as (cid:127); pdfium reads "•": repaired, nothing garbled left
     result = extract_pdf(build_pdf_symbol_garbled())
     assert result.ocr_pages == []
-    assert ir.TEXT_LAYER_GARBLED in [w.code for w in result.document.warnings]
+    assert ir.TEXT_LAYER_GARBLED not in [w.code for w in result.document.warnings]
+    text = render(result.document).markdown
+    assert "Premier point" in text and "(cid:" not in text and "\ufffd" not in text
 
 
 def test_forced_text_on_scanned_warns() -> None:

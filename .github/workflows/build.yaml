@@ -60,13 +60,13 @@ jobs:
         id: meta
         working-directory: .
         env:
-          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          image="${REGISTRY}/${REPO,,}"
+          image="${REGISTRY}/${OWNER,,}/alex-ocr"  # the image keeps its name whatever the repository is called
           tags="${image}:sha-${SHA:0:12}"
           if [ "$REF_TYPE" = tag ]; then
             version="${REF_NAME#v}"
