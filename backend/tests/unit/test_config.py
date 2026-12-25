@@ -44,7 +44,7 @@ def test_auth_defaults_follow_design() -> None:
     assert s.auth_issuer == "https://api.e-actes.app"
     assert s.auth_jwks_url == "https://api.e-actes.app/.well-known/jwks.json"
     assert s.auth_resource == "https://ocr.alex-app.fr"
-    assert s.auth_client_id == "eactes-desktop"
+    assert s.auth_client_id == "alex-desktop"
     assert s.auth_scope == "ocr:convert"
     assert s.auth_roles == ["CUSTOMER", "FREEBIE"]
     local = make(auth_issuer="http://localhost:8085/api")

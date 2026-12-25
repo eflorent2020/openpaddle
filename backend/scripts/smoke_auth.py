@@ -28,7 +28,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 
 ISSUER = "https://api.e-actes.app"
 RESOURCE = "https://ocr.alex-app.fr"
-CLIENT_ID = "eactes-desktop"
+CLIENT_ID = "alex-desktop"
 SCOPE = "ocr:convert"
 TOKEN_LIFETIME = 3600  # the smoke run outlives the production 5 min; any future exp is accepted
 
