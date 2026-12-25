@@ -56,7 +56,7 @@ class Settings(BaseSettings):
     auth_issuer: str = "https://api.e-actes.app"
     auth_jwks_url: str = ""  # empty -> {auth_issuer}/.well-known/jwks.json
     auth_resource: str = "https://ocr.alex-app.fr"  # the audience a token must carry
-    auth_client_id: str = "eactes-desktop"
+    auth_client_id: str = "alex-desktop"
     auth_scope: str = "ocr:convert"
     auth_roles: CsvList = Field(default_factory=lambda: ["CUSTOMER", "FREEBIE"])
     docs_enabled: bool | None = None  # None -> env-dependent

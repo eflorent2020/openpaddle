@@ -20,7 +20,7 @@ import httpx
 from tests.fixtures.dpop import Key, b64url, proof, sha256_b64
 
 RESOURCE = "https://ocr.alex-app.fr"
-CLIENT_ID = "eactes-desktop"
+CLIENT_ID = "alex-desktop"
 REFRESH_MARGIN_SECONDS = 30.0  # refresh when exp is within 30 s (DESIGN.md §1)
 
 

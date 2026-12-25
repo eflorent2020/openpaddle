@@ -24,7 +24,7 @@ CONFIG = DpopConfig(
     issuer=ISSUER,
     jwks_url="http://jwks.test/.well-known/jwks.json",
     resource=RESOURCE,
-    client_id="eactes-desktop",
+    client_id="alex-desktop",
     scope="ocr:convert",
     roles=frozenset({"CUSTOMER", "FREEBIE"}),
 )

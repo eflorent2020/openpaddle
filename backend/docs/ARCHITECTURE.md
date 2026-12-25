@@ -852,7 +852,7 @@ flagged for approval** (PROMPT requires flagging; ★ = new proposal from Phase 
 | PDF_OCR_GARBAGE_RATIO / _MIN_VALID_TOKEN_RATIO | ★0.10 / 0.50 | DOCX_WORDS_PER_PAGE | **3000** |
 | PDF_OCR_IMAGE_COVERAGE / _IMAGE_MAX_CHARS | ★0.80 / 200 | USAGE_MONTHLY_CREDIT_LIMIT | **0 (unlimited)** |
 | MAX_IMAGE_PIXELS | ★50_000_000 | ZIP limits (entries/total MB/ratio) | ★1000 / 200 / 100 |
-| AUTH_CLIENT_ID / AUTH_SCOPE | eactes-desktop / ocr:convert | AUTH_ROLES | CUSTOMER,FREEBIE |
+| AUTH_CLIENT_ID / AUTH_SCOPE | alex-desktop / ocr:convert | AUTH_ROLES | CUSTOMER,FREEBIE |
 | OCR_ENGINE | ★paddle (paddle \| fake \| none) | OCR_STARTUP_TIMEOUT_SECONDS | ★600 |
 | OCR_LOW_CONFIDENCE_THRESHOLD | ★0.80 (0 = off) | | |
 
