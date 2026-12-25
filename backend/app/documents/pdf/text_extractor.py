@@ -31,7 +31,7 @@ import pypdfium2 as pdfium
 from app.core.exceptions import AppError
 from app.documents import ir
 from app.documents.headings import assign_heading_levels
-from app.documents.pdf import layout, tables
+from app.documents.pdf import layout, tables, text_repair
 from app.documents.pdf.classifier import PdfClassification, PdfOptions, classify_pdf, open_pdf
 from app.documents.pdf.rasterizer import raster_dimensions
 
@@ -452,6 +452,11 @@ def extract_pdf(
                     pdf_page = pdf.pages[number - 1]
                     width, height = float(pdf_page.width), float(pdf_page.height)
                     chars = pdf_page.chars
+                    # glyphs pdfminer mis-decodes (built-in font encoding) rewritten from pdfium's reading
+                    text_repair.repair_chars(
+                        chars,
+                        text_repair.pdfium_reference(pdf_images[number - 1].get_textpage(), height),
+                    )
                     printable = [c for c in chars if str(c["text"]).strip()]
                     # glyphs without a Unicode mapping ("(cid:N)"): rendered as U+FFFD (or
                     # read as a bullet at a line start), always reported
