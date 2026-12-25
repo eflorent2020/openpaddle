@@ -86,7 +86,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(
         title="Document-to-Markdown API",
         version="0.1.0",
-        description="Convert DOCX, PDF and images to GitHub-Flavored Markdown. Auth: e-actes.app "
+        description="Convert DOCX, PDF and images to GitHub-Flavored Markdown. Auth: alex-app.fr "
         "DPoP-bound ES256 access tokens (DESIGN.md §2) — headers `Authorization: DPoP <token>` "
         "and `DPoP: <proof>`, scope `ocr:convert`.",
         docs_url="/docs" if resolved.is_docs_enabled else None,
@@ -103,7 +103,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             expose_headers=CORS_EXPOSE_HEADERS,
         )
     app.state.settings = resolved  # also set before startup (tests, tooling)
-    # Offline token verification (e-actes.app DESIGN.md §2); no fetch until first request.
+    # Offline token verification (alex-app.fr DESIGN.md §2); no fetch until first request.
     app.state.dpop_auth = DpopAuthenticator.from_settings(resolved)
     register_error_handlers(app)
     app.include_router(meta.router)

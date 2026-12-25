@@ -1,4 +1,4 @@
-"""FastAPI dependencies: DPoP authentication (e-actes.app DESIGN.md §2).
+"""FastAPI dependencies: DPoP authentication (alex-app.fr DESIGN.md §2).
 
 No DB session: the token and its proof are verified offline against the issuer's JWKS.
 """

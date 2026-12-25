@@ -1,6 +1,6 @@
-"""Real ES256 access tokens and DPoP proofs for tests (e-actes.app DESIGN.md §1/§2).
+"""Real ES256 access tokens and DPoP proofs for tests (alex-app.fr DESIGN.md §1/§2).
 
-The Java reference client is e-actes.app `backend/src/test/java/app/eactes/api/oauth/
+The Java reference client is alex-app.fr `backend/src/test/java/fr/alex_app/api/oauth/
 DesktopApp.java`; this is its Python twin. Tokens are signed by a test issuer key whose
 public JWK is served by `JwksServer`; proofs are signed by a per-identity "desktop" key
 and bound to the token through `cnf.jkt` / `ath`.
@@ -22,7 +22,7 @@ import jwt
 from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
 
-ISSUER = "https://api.e-actes.test"
+ISSUER = "https://api.alex-app.test"
 RESOURCE = "https://ocr.alex-app.fr"
 SCOPE = "ocr:convert"
 CLIENT_ID = "alex-desktop"

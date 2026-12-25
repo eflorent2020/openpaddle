@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fake e-actes issuer for the CI smoke test (e-actes.app DESIGN.md §1/§2).
+"""Fake Alex issuer for the CI smoke test (alex-app.fr DESIGN.md §1/§2).
 
 Standalone on purpose: only PyJWT[crypto] and the standard library, so a CI host runs it
 with `pip install pyjwt[crypto]` — no app imports. ci_smoke.sh uses it to publish a JWKS,
@@ -26,7 +26,7 @@ from typing import Any
 import jwt
 from cryptography.hazmat.primitives.asymmetric import ec
 
-ISSUER = "https://api.e-actes.app"
+ISSUER = "https://api.alex-app.fr"
 RESOURCE = "https://ocr.alex-app.fr"
 CLIENT_ID = "alex-desktop"
 SCOPE = "ocr:convert"

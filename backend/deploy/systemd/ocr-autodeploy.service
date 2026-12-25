@@ -9,7 +9,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-WorkingDirectory=/opt/ocr
+WorkingDirectory=/opt/alex/alex_ocr
 ExecStart=/usr/local/sbin/ocr-autodeploy
 # A cold Maven image plus a Java boot: generous, the timer never overlaps thanks to the script's flock.
 TimeoutStartSec=15min

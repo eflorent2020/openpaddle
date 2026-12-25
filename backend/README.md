@@ -2,7 +2,7 @@
 
 Convert **DOCX, PDF and images** (JPEG, PNG, BMP, TIFF incl. multi-page, WebP) to
 **GitHub-Flavored Markdown** through a synchronous REST API authenticated with
-DPoP-bound e-actes access tokens (ES256 JWTs, verified offline).
+DPoP-bound Alex access tokens (ES256 JWTs, verified offline).
 
 - DOCX is read natively: headings, lists, tables, links, footnotes, images.
 - Legacy Word `.doc` (97-2003) and OpenDocument `.odt` are converted to DOCX by a headless
@@ -34,7 +34,7 @@ Design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · Engine notes:
 4. [Configuration](#configuration)
 5. [Docker: CPU and GPU](#docker-cpu-and-gpu)
 6. [Database and migrations](#database-and-migrations)
-7. [Authentication (e-actes tokens)](#authentication-e-actes-tokens)
+7. [Authentication (Alex tokens)](#authentication-alex-tokens)
 8. [Converting documents](#converting-documents)
 9. [Client snippets (Python, TypeScript)](#client-snippets)
 10. [Response format](#response-format)
@@ -51,7 +51,7 @@ Design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · Engine notes:
 
 ```
 HTTP (FastAPI, uvicorn --workers 1)
-  auth (e-actes DPoP token, offline ES256) → rate limit → streaming ingest (size-limited) → quota pre-check
+  auth (Alex DPoP token, offline ES256) → rate limit → streaming ingest (size-limited) → quota pre-check
         │
         ▼
 ConversionService (pure, synchronous, runs off the event loop)
@@ -82,8 +82,8 @@ with curl, using tokens minted by a fake issuer.
 
 ```bash
 cp .env.example .env
-# Auth: tokens are issued by the e-actes API (AUTH_ISSUER, default https://api.e-actes.app).
-# Against a local e-actes stack, set AUTH_ISSUER=http://localhost:8085/api in .env.
+# Auth: tokens are issued by the Alex API (AUTH_ISSUER, default https://api.alex-app.fr).
+# Against a local Alex stack, set AUTH_ISSUER=http://localhost:8085/api in .env.
 # Optional: fewer OCR languages = fewer models to download (default: 15 languages)
 #   OCR_LANGUAGES=fr,en
 docker compose up --build -d          # profile from COMPOSE_PROFILES in .env (cpu)
@@ -97,7 +97,7 @@ curl http://localhost:8000/readyz     # -> "ocr_pool": "ok" (the pool recovers b
 Native conversions (DOCX, PDFs with a text layer) work before the models are downloaded. OCR
 requests return `503 SERVER_BUSY` ("OCR is temporarily unavailable") until then.
 
-Then [get a token](#authentication-e-actes-tokens) and [convert](#converting-documents).
+Then [get a token](#authentication-alex-tokens) and [convert](#converting-documents).
 
 ## Quick start (development)
 
@@ -123,7 +123,7 @@ the process with a readable message. The ones you are most likely to change:
 | Variable | Default | Meaning |
 |---|---|---|
 | `APP_ENV` | `development` | `production` turns off docs by default |
-| `AUTH_ISSUER` | `https://api.e-actes.app` | the e-actes API that issues tokens; local stack: `http://localhost:8085/api` |
+| `AUTH_ISSUER` | `https://api.alex-app.fr` | the Alex API that issues tokens; local stack: `http://localhost:8085/api` |
 | `AUTH_JWKS_URL` | `{issuer}/.well-known/jwks.json` | where the ES256 verification keys are fetched (empty = derived from the issuer) |
 | `AUTH_RESOURCE` | `https://ocr.alex-app.fr` | the audience (`aud`) a token must carry, and the base of the DPoP proof's `htu` (= `AUTH_RESOURCE` + path): the public URL clients call |
 | `AUTH_CLIENT_ID` / `AUTH_SCOPE` | `alex-desktop` / `ocr:convert` | required token client and scope |
@@ -191,16 +191,16 @@ A test fails when the models and the migrations drift apart. For PostgreSQL, set
 `DATABASE_URL=postgresql+psycopg://…` and install a driver. SQLite must be on a local disk,
 because WAL needs POSIX locks.
 
-## Authentication (e-actes tokens)
+## Authentication (Alex tokens)
 
-This service has **no local users or keys**. The e-actes API
-([api.e-actes.app](https://api.e-actes.app/swagger-ui.html)) is the identity provider;
-the full contract is `DESIGN.md` in the e-actes.app repository
+This service has **no local users or keys**. The Alex API
+([api.alex-app.fr](https://api.alex-app.fr/swagger-ui.html)) is the identity provider;
+the full contract is `DESIGN.md` in the alex-app.fr repository
 (§1: getting credentials, §2: how a service checks them).
 
-**Getting credentials** (done by the e-actes desktop app, DESIGN.md §1): an OAuth
+**Getting credentials** (done by the Alex desktop app, DESIGN.md §1): an OAuth
 authorization-code + PKCE flow in the **system browser**, with the user's consent at
-`https://www.e-actes.app/autoriser`. The result is a **DPoP-bound ES256 access token**
+`https://www.alex-app.fr/autoriser`. The result is a **DPoP-bound ES256 access token**
 (5 min lifetime) for the resource `https://ocr.alex-app.fr`, scope `ocr:convert`, plus a
 refresh token. The account must have the `CUSTOMER` or `FREEBIE` role. The token is bound
 to a P-256 key held by the app (`cnf.jkt` = the key's RFC 7638 thumbprint).
@@ -231,9 +231,9 @@ never be replayed, and a token presented as `Bearer` is always rejected.
 failed); a valid token without the scope or an allowed role → `403 INSUFFICIENT_SCOPE`
 with the required `scope` in the header.
 
-**Accounts, devices and revocation are managed on [www.e-actes.app](https://www.e-actes.app),
+**Accounts, devices and revocation are managed on [www.alex-app.fr](https://www.alex-app.fr),
 not here.** Password changes, role removal, account deletion and the device list revoke
-devices in the e-actes API; access tokens live ≤ 5 min, so this service needs no revocation
+devices in the Alex API; access tokens live ≤ 5 min, so this service needs no revocation
 check. There is no registration endpoint and no key-management CLI: `python -m app.cli`
 only offers `download-models` and `backup-db`.
 
@@ -241,8 +241,8 @@ only offers `download-models` and `backup-db`.
 
 `POST /v1/convert` accepts two transports, and both use the same options:
 
-`$TOKEN` is an e-actes access token and `$PROOF` a DPoP proof minted **for this exact
-request** (method + URL, see [Authentication](#authentication-e-actes-tokens) and
+`$TOKEN` is an Alex access token and `$PROOF` a DPoP proof minted **for this exact
+request** (method + URL, see [Authentication](#authentication-alex-tokens) and
 DESIGN.md §1 — the desktop app handles it); a proof cannot be reused across requests.
 
 ```bash
@@ -290,8 +290,8 @@ limits, and the enabled OCR features.
 import httpx
 
 API = "http://localhost:8000"
-# token: an e-actes access token; proof: a fresh DPoP proof for THIS request
-# (minting proofs is the desktop app's job — e-actes.app DESIGN.md §1).
+# token: an Alex access token; proof: a fresh DPoP proof for THIS request
+# (minting proofs is the desktop app's job — alex-app.fr DESIGN.md §1).
 token, proof = "eyJ…", "eyJ…"
 with open("report.pdf", "rb") as fh:
     r = httpx.post(
@@ -314,8 +314,8 @@ open("report.md", "w", encoding="utf-8").write(body["markdown"])
 ```ts
 const API = "http://localhost:8000";
 
-// token: an e-actes access token; proof: a fresh DPoP proof for THIS request
-// (minting proofs is the desktop app's job — e-actes.app DESIGN.md §1).
+// token: an Alex access token; proof: a fresh DPoP proof for THIS request
+// (minting proofs is the desktop app's job — alex-app.fr DESIGN.md §1).
 export async function convert(file: Blob, name: string, token: string, proof: string): Promise<string> {
   const form = new FormData();
   form.append("file", file, name);
@@ -471,7 +471,7 @@ For `Accept: text/markdown`, call the endpoint with `HttpClient` directly and
 
 ## Backups
 
-The SQLite database holds usage history only (accounts and devices live in the e-actes
+The SQLite database holds usage history only (accounts and devices live in the Alex
 API). Models can always be re-downloaded.
 
 ```bash
@@ -492,7 +492,7 @@ service and replacing `app.db` in the volume.
   - PDF: page limits are checked before any heavy work.
   - Images: an exact per-frame pixel budget.
   - Size limits apply to the raw stream, so chunked uploads are covered.
-- **Tokens.** e-actes DPoP-bound ES256 tokens are verified **offline** against the issuer's
+- **Tokens.** Alex DPoP-bound ES256 tokens are verified **offline** against the issuer's
   JWKS (cached ≤ 10 min). Proofs are single-use (`jti`, bounded 5-minute replay set) and
   bound to the request (`htm`/`htu`/`ath`) and to the token (`cnf.jkt`). Neither the token
   nor the proof is ever logged, and this service stores **no secret at rest**. Logs never
@@ -554,14 +554,14 @@ three things:
   downloads anything.
 
 **End-to-end against a deployment** (opt-in, real HTTP and real models). Each conversion costs
-credits on the account, so use a dedicated one. The suite signs in to the e-actes API with
+credits on the account, so use a dedicated one. The suite signs in to the Alex API with
 that account, approves a device named `e2e-ci` through the OAuth consent API, and revokes it
 at the end:
 
 ```bash
-OCR_E2E_URL=https://ocr.alex-app.fr OCR_E2E_EMAIL=e2e@e-actes.app OCR_E2E_PASSWORD=… \
+OCR_E2E_URL=https://ocr.alex-app.fr OCR_E2E_EMAIL=e2e@alex-app.fr OCR_E2E_PASSWORD=… \
   .venv/bin/pytest -m e2e -s tests/e2e
-# OCR_E2E_API (default https://api.e-actes.app) points at another e-actes API if needed.
+# OCR_E2E_API (default https://api.alex-app.fr) points at another Alex API if needed.
 ```
 
 It covers every input family through both transports and both response modes:

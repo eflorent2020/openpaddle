@@ -1,4 +1,4 @@
-"""Identity and quota returned by GET /v1/me (identity comes from the e-actes token)."""
+"""Identity and quota returned by GET /v1/me (identity comes from the Alex token)."""
 
 from __future__ import annotations
 
@@ -12,6 +12,6 @@ class QuotaStatus(BaseModel):
 
 
 class MeResponse(BaseModel):
-    sub: str = Field(description="e-actes user UUID (the token's subject)")
+    sub: str = Field(description="Alex user UUID (the token's subject)")
     sid: str = Field(description="device (grant) id the token was issued to")
     quota: QuotaStatus
