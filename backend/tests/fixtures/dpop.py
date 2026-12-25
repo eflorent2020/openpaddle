@@ -23,7 +23,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
 
 ISSUER = "https://api.e-actes.test"
-RESOURCE = "https://ocr.e-actes.app"
+RESOURCE = "https://ocr.alex-app.fr"
 SCOPE = "ocr:convert"
 CLIENT_ID = "eactes-desktop"
 
