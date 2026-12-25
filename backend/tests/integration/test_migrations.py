@@ -21,7 +21,7 @@ def test_upgrade_head_creates_schema(tmp_path: Path) -> None:
     command.upgrade(alembic_config(db), "head")
     engine = create_engine(f"sqlite:///{db}")
     tables = set(inspect(engine).get_table_names())
-    # identity lives in e-actes.app (DESIGN.md §2): no local users or api_keys
+    # identity lives in alex-app.fr (DESIGN.md §2): no local users or api_keys
     assert tables == {"usage_records", "alembic_version"}
     columns = {c["name"] for c in inspect(engine).get_columns("usage_records")}
     assert "device_id" in columns and "api_key_id" not in columns
@@ -102,7 +102,7 @@ def test_integer_credits_migration_rounds_up(tmp_path: Path) -> None:
 
 def test_dpop_migration_keeps_history(tmp_path: Path) -> None:
     """The identity switch keeps usage history: rows survive, api_key_id -> device_id,
-    the local users/api_keys tables go (their ids are legacy, not e-actes sub/sid)."""
+    the local users/api_keys tables go (their ids are legacy, not Alex sub/sid)."""
     db = tmp_path / "history.db"
     cfg = alembic_config(db)
     command.upgrade(cfg, "c1b453e6dfd9")

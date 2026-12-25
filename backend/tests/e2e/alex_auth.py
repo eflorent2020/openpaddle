@@ -1,4 +1,4 @@
-"""The real desktop OAuth flow against the e-actes API (DESIGN.md §1), for the e2e suite.
+"""The real desktop OAuth flow against the Alex API (DESIGN.md §1), for the e2e suite.
 
 Signs in with a dedicated account's email+password, approves a device "e2e-ci" through
 /oauth/authorize (no loopback server: the redirectTo URL is parsed), exchanges the code with
@@ -42,7 +42,7 @@ def _problem(response: httpx.Response) -> str:
     return str(body)[:300]
 
 
-class EactesDesktop:
+class AlexDesktop:
     """One signed-in desktop device: login -> authorize -> code exchange -> refresh/revoke.
 
     Refreshes are serialized (a replay of a refresh token revokes the device); each rotated
@@ -91,7 +91,7 @@ class EactesDesktop:
     def _check(self, response: httpx.Response, what: str, expected: int = 200) -> None:
         if response.status_code != expected:
             raise RuntimeError(
-                f"e-actes {what} failed: {response.status_code} {_problem(response)}"
+                f"Alex {what} failed: {response.status_code} {_problem(response)}"
             )
 
     def _authorize(self) -> None:
@@ -121,7 +121,7 @@ class EactesDesktop:
         self._check(response, "authorize")
         query = parse_qs(urlsplit(response.json()["redirectTo"]).query)
         if query.get("state") != [state]:
-            raise RuntimeError("e-actes authorize: state mismatch in redirectTo")
+            raise RuntimeError("Alex authorize: state mismatch in redirectTo")
         self._code = query["code"][0]
 
     # ---- token endpoint (DPoP-Nonce on every response; use_dpop_nonce -> retry once)
@@ -143,7 +143,7 @@ class EactesDesktop:
             response = self._token_post(data)  # fresh proof carrying the new nonce
         if response.status_code != 200:
             raise RuntimeError(
-                f"e-actes token endpoint failed: {response.status_code} {_problem(response)}"
+                f"Alex token endpoint failed: {response.status_code} {_problem(response)}"
             )
         body: dict[str, Any] = response.json()
         return body
@@ -190,6 +190,6 @@ class EactesDesktop:
                 )
             self._client.post("/auth/logout", headers=self._csrf_headers())
         except httpx.HTTPError as exc:  # teardown must not mask the suite's result
-            print(f"warning: e-actes teardown failed: {exc}")
+            print(f"warning: Alex teardown failed: {exc}")
         finally:
             self._client.close()

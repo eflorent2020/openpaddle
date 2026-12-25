@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Document-to-Markdown API",
-    "description": "Convert DOCX, PDF and images to GitHub-Flavored Markdown. Auth: e-actes.app DPoP-bound ES256 access tokens (DESIGN.md §2) — headers `Authorization: DPoP <token>` and `DPoP: <proof>`, scope `ocr:convert`.",
+    "description": "Convert DOCX, PDF and images to GitHub-Flavored Markdown. Auth: alex-app.fr DPoP-bound ES256 access tokens (DESIGN.md §2) — headers `Authorization: DPoP <token>` and `DPoP: <proof>`, scope `ocr:convert`.",
     "version": "0.1.0"
   },
   "paths": {
@@ -1115,7 +1115,7 @@
           "sub": {
             "type": "string",
             "title": "Sub",
-            "description": "e-actes user UUID (the token's subject)"
+            "description": "Alex user UUID (the token's subject)"
           },
           "sid": {
             "type": "string",

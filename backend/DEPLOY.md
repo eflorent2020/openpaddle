@@ -64,7 +64,7 @@ The script does the following, in order:
 1. Checks the prerequisites below: the proxy hook, the network, the Caddy container, and that
    DNS points at this host.
 2. Writes `/opt/ocr` and creates `.env` once (`chmod 600`; no secret to generate — auth is
-   verified against the e-actes API's public JWKS). On later runs it
+   verified against the Alex API's public JWKS). On later runs it
    only updates `OCR_IMAGE`.
 3. Runs `docker compose pull && up -d --no-build`.
 4. Downloads the OCR models if they are missing.
@@ -89,7 +89,7 @@ cp .env.example .env && chmod 600 .env
 #      COMPOSE_PROFILES=cpu
 #      EDGE_NETWORK=pianoml-edge
 #    APP_ENV is forced to production by docker-compose.prod.yml. Auth needs no local secret:
-#    tokens are issued by the e-actes API (AUTH_ISSUER, default https://api.e-actes.app) and
+#    tokens are issued by the Alex API (AUTH_ISSUER, default https://api.alex-app.fr) and
 #    verified offline against its public JWKS.
 
 # 3. Build and start (the entrypoint checks the configuration and migrates the database)
@@ -160,10 +160,10 @@ systemctl disable --now ocr-autodeploy.timer                    # stop checking 
     "import sqlite3; s=sqlite3.connect('/app/data/app.db'); d=sqlite3.connect('/app/data/backup.db'); s.backup(d); d.close()"
   docker compose cp api:/app/data/backup.db ./ocr-$(date +%F).db && docker compose exec -T api rm /app/data/backup.db
   ```
-- **Identity and roles:** accounts, devices and revocation are managed in the e-actes API
-  (www.e-actes.app), not here. A user needs the `CUSTOMER` or `FREEBIE` role to convert.
-  On a local e-actes stack, give a test user access with
-  `UPDATE eactes.app_user SET roles='{USER,CUSTOMER}' WHERE email='…'` (see DESIGN.md §3).
+- **Identity and roles:** accounts, devices and revocation are managed in the Alex API
+  (www.alex-app.fr), not here. A user needs the `CUSTOMER` or `FREEBIE` role to convert.
+  On a local Alex stack, give a test user access with
+  `UPDATE alex.app_user SET roles='{USER,CUSTOMER}' WHERE email='…'` (see DESIGN.md §3).
 - **Models (Phase 5):** downloaded once into `ocr_models` with
   `docker compose exec api python -m app.cli download-models`; workers never download on their own
   (ARCHITECTURE §6.2). Re-run it after changing `OCR_LANGUAGES`, `OCR_PRELOAD_LANGUAGES`, an
@@ -184,7 +184,7 @@ cd /opt/ocr && docker compose down            # add -v to delete the data and mo
 - Only Caddy is exposed; the API container has no published port (see above).
 - The shared network is flat: containers on it can reach each other's internal ports. Nothing on our
   side listens anywhere but 8000, and the database is a file inside our volume.
-- `.env` no longer holds a secret (auth is verified against the e-actes API's public JWKS);
+- `.env` no longer holds a secret (auth is verified against the Alex API's public JWKS);
   it stays `chmod 600` and never committed as a matter of hygiene.
 - The DPoP proof's `htu` must equal `AUTH_RESOURCE` + the request path: no `Host` or
   `X-Forwarded-*` header is trusted for it. `AUTH_RESOURCE` must be the public URL clients call.
@@ -201,21 +201,21 @@ gh workflow run e2e.yaml --repo eflorent2020/openpaddle && gh run watch --repo e
 ```
 
 It uses the repository secrets `OCR_E2E_EMAIL`/`OCR_E2E_PASSWORD` (the dedicated
-`e2e@e-actes.app` account on the e-actes API, role `CUSTOMER` or `FREEBIE`) and the repository
-variable `OCR_E2E_URL`; `OCR_E2E_API` (optional, default `https://api.e-actes.app`) selects the
-e-actes API. The suite signs in, approves a device named `e2e-ci` through the OAuth consent
+`e2e@alex-app.fr` account on the Alex API, role `CUSTOMER` or `FREEBIE`) and the repository
+variable `OCR_E2E_URL`; `OCR_E2E_API` (optional, default `https://api.alex-app.fr`) selects the
+Alex API. The suite signs in, approves a device named `e2e-ci` through the OAuth consent
 API, and revokes it at the end. To point it at another deployment, pass `-f url=https://…`.
-To rotate the credentials: change the account's password on www.e-actes.app (this also revokes
+To rotate the credentials: change the account's password on www.alex-app.fr (this also revokes
 its devices), then `gh secret set OCR_E2E_PASSWORD`.
 
 **Locally:**
 
 ```bash
-OCR_E2E_URL=https://ocr.alex-app.fr OCR_E2E_EMAIL=e2e@e-actes.app OCR_E2E_PASSWORD=<password> \
+OCR_E2E_URL=https://ocr.alex-app.fr OCR_E2E_EMAIL=e2e@alex-app.fr OCR_E2E_PASSWORD=<password> \
   .venv/bin/pytest -m e2e -s tests/e2e
 ```
 
-Use the dedicated `e2e@e-actes.app` account (role `CUSTOMER` or `FREEBIE` on the e-actes API),
+Use the dedicated `e2e@alex-app.fr` account (role `CUSTOMER` or `FREEBIE` on the Alex API),
 so its credits stay apart from real users.
 
 First run on poney (2026-12-11, CPU image `69c034d`, `OCR_CPUS=6`): 13/13 tests passed.

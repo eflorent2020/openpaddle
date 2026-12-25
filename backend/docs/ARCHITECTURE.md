@@ -5,8 +5,8 @@
 > Where this document proposes a change to an *assumed default* or challenges the prompt, it is
 > listed in §16 (Recommendations) and flagged in the Phase 1 report. **Locked decisions are not
 > changed here.** Status: **approved 2026-12-10** (R6 = `fr`, R12, R21 explicitly approved).
-> **Auth update:** the API-key design (PROMPT §4) was superseded by e-actes DPoP-bound ES256
-> tokens (e-actes.app `DESIGN.md` §2); the auth sections below describe the current design.
+> **Auth update:** the API-key design (PROMPT §4) was superseded by Alex DPoP-bound ES256
+> tokens (alex-app.fr `DESIGN.md` §2); the auth sections below describe the current design.
 
 ---
 
@@ -15,7 +15,7 @@
 One synchronous REST endpoint converts **DOCX / PDF / images → GitHub-Flavored Markdown**.
 Native extraction whenever text already exists; **PP-StructureV3** (PaddleOCR 3.8.0,
 paddlepaddle **3.2.2 pinned** — see Phase 0 §8) only where pixels are the only source.
-e-actes DPoP-token auth (offline ES256 verification), no document persistence, usage
+Alex DPoP-token auth (offline ES256 verification), no document persistence, usage
 metering in SQLite, CPU-first Docker with a GPU build target. Non-goals per PROMPT §1
 (no async jobs, no frontend, no billing, …).
 
@@ -53,7 +53,7 @@ HTTP (FastAPI, uvicorn --workers 1)
 **Request lifecycle (`POST /v1/convert`)** — no DB session open during extraction/inference:
 
 1. Request-ID middleware assigns `X-Request-ID` (uuid4 hex) for every response.
-2. Auth dependency: **offline** DPoP verification (§8; e-actes.app DESIGN.md §2) — token
+2. Auth dependency: **offline** DPoP verification (§8; alex-app.fr DESIGN.md §2) — token
    header/signature/claims + single-use proof → identity `sub` (user) / `sid` (device).
    **No DB access at all.**
 3. Rate limiter check (per-account fixed window on `sub`, in memory) → 429 + `Retry-After`.
@@ -647,7 +647,7 @@ usage_records  id UUID-str PK · request_id unique · user_id indexed (token `su
                composite index (user_id, created_at)
 ```
 
-- **No `users`/`api_keys` tables**: accounts, roles and devices live in the e-actes API.
+- **No `users`/`api_keys` tables**: accounts, roles and devices live in the Alex API.
   Migration `f3a91c2d7b58` dropped both tables and their FKs and renamed
   `api_key_id` → `device_id`; history rows are kept (older rows carry legacy local UUIDs).
   No FKs remain on `usage_records`.
@@ -661,9 +661,9 @@ usage_records  id UUID-str PK · request_id unique · user_id indexed (token `su
 - **Backups**: `sqlite3 .backup` via `python -m app.cli backup-db` (online-safe); Litestream
   documented as an option. WAL checkpoint on shutdown.
 
-## 8. Auth & security design (e-actes.app DESIGN.md §2; supersedes PROMPT §4 API keys)
+## 8. Auth & security design (alex-app.fr DESIGN.md §2; supersedes PROMPT §4 API keys)
 
-- **e-actes DPoP tokens** (`core/dpop.py`): the e-actes API (`api.e-actes.app`) is the
+- **Alex DPoP tokens** (`core/dpop.py`): the Alex API (`api.alex-app.fr`) is the
   identity provider; this service verifies its DPoP-bound ES256 access tokens **offline**
   and stores no users, keys or secret. For every request, in this order — any failure of
   1–5 → 401 `INVALID_TOKEN` with `WWW-Authenticate: DPoP error="invalid_token", algs="ES256"`
@@ -692,7 +692,7 @@ usage_records  id UUID-str PK · request_id unique · user_id indexed (token `su
      required `scope` in the `WWW-Authenticate` header.
   7. Identity for logs, rate limits and quotas: `sub` (user UUID) + `sid` (device).
      **The token and the proof are never logged.**
-  Accounts, roles, devices and revocation are managed in the e-actes API (password change,
+  Accounts, roles, devices and revocation are managed in the Alex API (password change,
   role removal, account deletion revoke devices there); access tokens live ≤ 5 min, so this
   service needs no revocation check.
 - **Ingest limits while streaming**: the raw ASGI body stream is counted *before* any parser:
@@ -735,7 +735,7 @@ Base: JSON; every response has `X-Request-ID`. Errors: `{"error": {"code","messa
 | GET | `/readyz` | none | `readyz` | DB reachable + worker pool loaded |
 
 "token" = `Authorization: DPoP <jwt>` + a fresh `DPoP` proof (§8). `/v1/users` and `/v1/keys`
-are gone: accounts, devices and roles are managed by the e-actes API.
+are gone: accounts, devices and roles are managed by the Alex API.
 CLI (`python -m app.cli`): `download-models`, `backup-db` only.
 
 ### 9.2 `POST /v1/convert`
@@ -836,7 +836,7 @@ flagged for approval** (PROMPT requires flagging; ★ = new proposal from Phase 
 | APP_HOST / APP_PORT | 0.0.0.0 / 8000 | OCR_WORKERS | **1** |
 | LOG_LEVEL / LOG_FORMAT | INFO / json | OCR_QUEUE_MAX | ★8 |
 | DATABASE_URL | sqlite:///./data/app.db | OCR_LANGUAGES | ★en,fr,de,es,it,pt,nl,ru,uk,ar,ja,ko,zh,el,th |
-| AUTH_ISSUER | https://api.e-actes.app | OCR_DEFAULT_LANGUAGE | fr (R6, approved) |
+| AUTH_ISSUER | https://api.alex-app.fr | OCR_DEFAULT_LANGUAGE | fr (R6, approved) |
 | AUTH_JWKS_URL | empty → {issuer}/.well-known/jwks.json | OCR_PRELOAD_LANGUAGES | ★= default language |
 | AUTH_RESOURCE | https://ocr.alex-app.fr | OCR_MAX_LOADED_LANGUAGES | ★1 (RAM, R5) |
 | CORS_ORIGINS | [] (off) | OCR_MODEL_DIR | ./models |
@@ -866,7 +866,7 @@ Runtime (pinned; versions verified on PyPI 2026-12-10):
 | starlette / uvicorn | 1.10.0 / 0.56.0 | BSD-3 / BSD-3 | ASGI server stack (D1); uvicorn `--workers 1` |
 | python-multipart | 0.0.34 | Apache-2.0 | required by FastAPI for multipart transport (D3) |
 | pydantic / pydantic-settings | 2.14.4 / 2.16.4 | MIT | boundary schemas + Settings (D1) |
-| PyJWT[crypto] | 2.15.1 | MIT | ES256 access-token + DPoP-proof verification (e-actes DESIGN.md §2) |
+| PyJWT[crypto] | 2.15.1 | MIT | ES256 access-token + DPoP-proof verification (Alex DESIGN.md §2) |
 | SQLAlchemy / alembic | 2.1.10 / 1.20.1 | MIT / MIT | ORM + migrations (D1) |
 | anyio | 4.16.0 | MIT | thread offload + capacity limiter (§6) |
 | python-docx | 1.2.0 | MIT | DOCX package access (D4) |
@@ -978,7 +978,7 @@ without paddle), **reportlab 5.1.3 (BSD-3)** for PDF fixtures — chosen over fp
 | R16 | Add `python-multipart` (Apache-2.0) | required by FastAPI for D3 multipart; was implicit in prompt |
 | R17 | **Context-sensitive Markdown escaping** + always escape `<`/entity `&` (§4) | blanket escaping of `- + ! ( )` makes prose unreadable; unescaped `<` is an XSS vector through the frontend |
 | R18 | **Link scheme allowlist** (http/https/mailto/#) | document hyperlinks are attacker-controlled (`javascript:`) |
-| R19 | **Positional API key parsing**; `public_id` alnum-only (§8) — *superseded by e-actes DPoP auth (DESIGN.md): no local keys* | `token_urlsafe` and the prefix contain `_`; split-on-`_` mis-parses |
+| R19 | **Positional API key parsing**; `public_id` alnum-only (§8) — *superseded by Alex DPoP auth (DESIGN.md): no local keys* | `token_urlsafe` and the prefix contain `_`; split-on-`_` mis-parses |
 | R20 | **OCR admission per request with an exclusive worker lease**; queue wait bounded separately (`OCR_QUEUE_WAIT_SECONDS`); OCR clock starts at lease | per-page queueing made a 10-page PDF exceed `OCR_QUEUE_MAX`; a timeout must never kill another request's job |
 | R21 | **`MAX_PAGES_OCR=5`, `CONVERT_TIMEOUT_SECONDS=300`** on CPU (replaces PROMPT assumed defaults — **approved 2026-12-10**) | measured 15–40 s/page: 10 pages can't finish in 120 s |
 | R22 | **`plan()` → router quota check → `execute()`** split of `ConversionService` | keeps the service DB-free while honouring the quota pre-check |
@@ -990,7 +990,7 @@ without paddle), **reportlab 5.1.3 (BSD-3)** for PDF fixtures — chosen over fp
 Assumed defaults from PROMPT §1 flagged for the record: 25 MB upload, 100 native pages,
 **10 OCR pages → 5** and **120 s timeout → 300 s** (R21, approved), credits 1.0/0.1, 3000
 words/page, monthly limit 0 (unlimited), registration true-dev/false-prod (registration and
-API keys since superseded by e-actes DPoP auth, DESIGN.md). Approved with this
+API keys since superseded by Alex DPoP auth, DESIGN.md). Approved with this
 document on 2026-12-10, including the ★ defaults in §11 and R6 = `fr`.
 
 ## 17. Phase gates ahead

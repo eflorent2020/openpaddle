@@ -1,12 +1,12 @@
-"""dpop identity: usage records keyed by the e-actes token, local users/keys dropped
+"""dpop identity: usage records keyed by the Alex token, local users/keys dropped
 
-Auth moves to e-actes.app (DESIGN.md §2): DPoP-bound ES256 access tokens verified
+Auth moves to alex-app.fr (DESIGN.md §2): DPoP-bound ES256 access tokens verified
 offline. Identity for logs and quotas is the token's `sub` (user UUID) and `sid`
 (device), so usage_records no longer references local rows: the foreign keys go,
 `api_key_id` becomes `device_id`, and the users / api_keys tables are dropped.
 
 Existing usage rows are kept as history: their user_id / device_id values are the
-legacy local UUIDs (a different identity space than the e-actes sub/sid), so quotas
+legacy local UUIDs (a different identity space than the Alex sub/sid), so quotas
 of the new identities start fresh.
 
 Revision ID: f3a91c2d7b58
@@ -84,7 +84,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     # Local-identity schema restored (empty users/api_keys). The usage foreign keys are
-    # NOT restored: the kept history carries e-actes UUIDs that no local row matches, so
+    # NOT restored: the kept history carries Alex UUIDs that no local row matches, so
     # PostgreSQL would refuse them (SQLite merely does not enforce them).
     op.create_table(
         "users",

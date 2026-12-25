@@ -10,7 +10,7 @@ from typing import Any
 
 # code -> (http_status, default_message)  — PROMPT §5 error table.
 ERROR_CATALOG: dict[str, tuple[int, str]] = {
-    # e-actes.app DESIGN.md §2: no detail on which check failed; WWW-Authenticate carries
+    # alex-app.fr DESIGN.md §2: no detail on which check failed; WWW-Authenticate carries
     # the DPoP error. The reason stays in the server log.
     "INVALID_TOKEN": (401, "Invalid access token."),
     "INSUFFICIENT_SCOPE": (403, "Token lacks the scope or role required by this service."),

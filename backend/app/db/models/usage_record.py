@@ -1,8 +1,8 @@
 """Usage metering record — written after processing in a short transaction (PROMPT §6).
 
-Identity comes from the e-actes access token (DESIGN.md §2.7): `user_id` is the token's
+Identity comes from the Alex access token (DESIGN.md §2.7): `user_id` is the token's
 `sub` (user UUID), `device_id` its `sid` (device). No local users or keys: the API
-(api.e-actes.app) is the identity provider, so these columns carry no foreign key.
+(api.alex-app.fr) is the identity provider, so these columns carry no foreign key.
 Failed conversions are recorded with credits = 0 (diagnostics/rate limits, never billed).
 """
 
