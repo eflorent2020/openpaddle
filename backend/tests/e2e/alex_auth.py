@@ -102,6 +102,9 @@ class AlexDesktop:
         raise RuntimeError("Alex csrf: no XSRF-TOKEN cookie")
 
     def _csrf_headers(self) -> dict[str, str]:
+        # The API may clear the cookie after a POST (e.g. /oauth/authorize/check): ask again, as the site does.
+        if not self._client.cookies.get("XSRF-TOKEN"):
+            self._csrf_token()
         return {"X-XSRF-TOKEN": self._client.cookies.get("XSRF-TOKEN", "")}
 
     def _check(self, response: httpx.Response, what: str, expected: int = 200) -> None:
