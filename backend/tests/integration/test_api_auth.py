@@ -162,7 +162,7 @@ def test_token_header_rules(client: TestClient, issuer: Any) -> None:
         "sub": identity.sub,
         "sid": identity.sid,
         "aud": RESOURCE,
-        "client_id": "eactes-desktop",
+        "client_id": "alex-desktop",
         "exp": now + 300,
         "scope": "ocr:convert",
         "roles": ["CUSTOMER"],

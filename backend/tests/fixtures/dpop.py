@@ -25,7 +25,7 @@ from fastapi.testclient import TestClient
 ISSUER = "https://api.e-actes.test"
 RESOURCE = "https://ocr.alex-app.fr"
 SCOPE = "ocr:convert"
-CLIENT_ID = "eactes-desktop"
+CLIENT_ID = "alex-desktop"
 
 
 def b64url(raw: bytes) -> str:

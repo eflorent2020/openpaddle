@@ -2,8 +2,8 @@
 """Release version, kept identical in every file that declares it (git flow, CONTRIBUTING.md).
 
 Files, when present: backend/pom.xml (project version), backend/pyproject.toml ([project] version),
-frontend/package.json and frontend/package-lock.json. Same script in e-actes.app, legi.e-actes.app and
-openpaddle; the Obsidian plugin has its own (scripts/version-bump.mjs, check-version.mjs).
+frontend/package.json and frontend/package-lock.json. Same script in the three service repositories (alex-app.fr,
+mcp.alex-app.fr, ocr.alex-app.fr); the Obsidian plugin has its own (scripts/version-bump.mjs, check-version.mjs).
 
   scripts/version.py get                                   current version
   scripts/version.py bump patch|minor|major|beta|current   new version written everywhere, printed
