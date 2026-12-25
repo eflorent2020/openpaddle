@@ -1,6 +1,6 @@
 """End-to-end tests against a RUNNING deployment (opt-in: pytest -m e2e).
 
-    OCR_E2E_URL=https://ocr.e-actes.app OCR_E2E_EMAIL=e2e@e-actes.app OCR_E2E_PASSWORD=… \
+    OCR_E2E_URL=https://ocr.alex-app.fr OCR_E2E_EMAIL=e2e@e-actes.app OCR_E2E_PASSWORD=… \
         .venv/bin/pytest -m e2e -s tests/e2e
 
 Auth is the real desktop flow (e-actes.app DESIGN.md §1): the suite signs in to the e-actes API

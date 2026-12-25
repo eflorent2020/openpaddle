@@ -19,7 +19,7 @@ set -euo pipefail
 REPO=${OCR_REPO:-eflorent2020/openpaddle}
 REF=${OCR_REF:-main}                              # git ref for compose files + Caddy site
 IMAGE_TAG=${OCR_IMAGE_TAG:-main}                  # :main follows main; pin X.Y.Z for releases
-DOMAIN=${OCR_DOMAIN:-ocr.e-actes.app}
+DOMAIN=${OCR_DOMAIN:-ocr.alex-app.fr}
 DIR=${OCR_DIR:-/opt/ocr}
 CADDY_DIR=${CADDY_DIR:-/opt/pianoml/edge/caddy}
 CADDY_CONTAINER=${CADDY_CONTAINER:-pianoml-edge-caddy-1}

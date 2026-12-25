@@ -9,7 +9,7 @@ mint a DPoP-bound access token and sign a fresh proof for every request (a jti s
     smoke_auth.py serve-jwks --keys keys.json --port 8123 &
     TOKEN=$(smoke_auth.py token --keys keys.json)
     smoke_auth.py proof --keys keys.json --htm POST \
-        --htu https://ocr.e-actes.app/v1/convert --token "$TOKEN"
+        --htu https://ocr.alex-app.fr/v1/convert --token "$TOKEN"
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ import jwt
 from cryptography.hazmat.primitives.asymmetric import ec
 
 ISSUER = "https://api.e-actes.app"
-RESOURCE = "https://ocr.e-actes.app"
+RESOURCE = "https://ocr.alex-app.fr"
 CLIENT_ID = "eactes-desktop"
 SCOPE = "ocr:convert"
 TOKEN_LIFETIME = 3600  # the smoke run outlives the production 5 min; any future exp is accepted
@@ -187,7 +187,7 @@ def main() -> None:
     proof.add_argument(
         "--htu",
         required=True,
-        help="AUTH_RESOURCE + path (e.g. https://ocr.e-actes.app/v1/convert), no query",
+        help="AUTH_RESOURCE + path (e.g. https://ocr.alex-app.fr/v1/convert), no query",
     )
     proof.add_argument("--token", required=True, help="the access token (for ath)")
     proof.set_defaults(func=cmd_proof)
