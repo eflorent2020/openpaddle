@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ocr-api"
-version = "0.4.0"
+version = "0.5.0"
 description = "Document-to-Markdown API: DOCX/PDF/images -> GitHub-Flavored Markdown (PaddleOCR PP-StructureV3)"
 readme = "README.md"
 requires-python = ">=3.12"
