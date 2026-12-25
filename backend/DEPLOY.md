@@ -13,7 +13,7 @@ Internet ──443──► Caddy (shared, already on the host; owns ports 80/44
               shared Docker network (EDGE_NETWORK)
                     │
                     ▼
-   /opt/ocr  (Compose project "ocr")
+   /opt/alex/alex_ocr  (Compose project "ocr")
      api  ── alias ocr-api, port 8000 inside the network only, NO published port
        ├─ volume ocr_data    SQLite (usage history)
        └─ volume ocr_models  PaddleOCR models
@@ -34,7 +34,7 @@ Host facts this relies on (checked 2026-12-11): Debian 13 trixie (same base as o
 
 | What | Where |
 |---|---|
-| Compose files + `.env` | `/opt/ocr/` |
+| Compose files + `.env` | `/opt/alex/alex_ocr/` |
 | Our Caddy site file | `/opt/pianoml/edge/caddy/sites/ocr.caddy` (from `deploy/caddy/ocr.caddy`) |
 | Data (SQLite) | Docker volume `ocr_data` |
 | Models | Docker volume `ocr_models` |
@@ -63,7 +63,7 @@ ssh root@poney.pianoml.org 'OCR_IMAGE_TAG=1.0.0 bash -s' < backend/deploy/instal
 The script does the following, in order:
 1. Checks the prerequisites below: the proxy hook, the network, the Caddy container, and that
    DNS points at this host.
-2. Writes `/opt/ocr` and creates `.env` once (`chmod 600`; no secret to generate — auth is
+2. Writes `/opt/alex/alex_ocr` and creates `.env` once (`chmod 600`; no secret to generate — auth is
    verified against the Alex API's public JWKS). On later runs it
    only updates `OCR_IMAGE`.
 3. Runs `docker compose pull && up -d --no-build`.
@@ -79,7 +79,7 @@ Settings (env vars): `OCR_DOMAIN` (default `ocr.alex-app.fr`), `OCR_IMAGE_TAG`, 
 
 ```bash
 # 1. Code (later: only the compose files, deploy/ and .env; the image comes from the registry)
-git clone <repo> /opt/ocr && cd /opt/ocr
+git clone <repo> /opt/alex/alex_ocr && cd /opt/alex/alex_ocr
 
 # 2. Configuration
 cp .env.example .env && chmod 600 .env
@@ -116,7 +116,7 @@ the host's Caddy version before each change.
 ## Updating
 
 ```bash
-cd /opt/ocr && git pull
+cd /opt/alex/alex_ocr && git pull
 docker compose build && docker compose up -d     # recreates api only if the image/config changed
 # only if deploy/caddy/ocr.caddy changed:
 install -m 0644 deploy/caddy/ocr.caddy /opt/pianoml/edge/caddy/sites/ocr.caddy
@@ -144,7 +144,7 @@ load. There is no readiness command here because the image carries no curl.
 systemctl start ocr-autodeploy.service                          # deploy now, without waiting for the tick
 journalctl -u ocr-autodeploy.service -f                         # follow a run
 DRY_RUN=1 /usr/local/sbin/ocr-autodeploy                        # pull and report, change nothing
-echo 'ENABLED=0' >> /opt/ocr/autodeploy.env                     # kill switch, no unit change
+echo 'ENABLED=0' >> /opt/alex/alex_ocr/autodeploy.env                     # kill switch, no unit change
 systemctl disable --now ocr-autodeploy.timer                    # stop checking entirely
 ```
 
@@ -176,7 +176,7 @@ systemctl disable --now ocr-autodeploy.timer                    # stop checking 
 rm /opt/pianoml/edge/caddy/sites/ocr.caddy
 docker exec pianoml-edge-caddy-1 caddy validate --config /etc/caddy/Caddyfile \
   && docker exec pianoml-edge-caddy-1 caddy reload --config /etc/caddy/Caddyfile
-cd /opt/ocr && docker compose down            # add -v to delete the data and models volumes too
+cd /opt/alex/alex_ocr && docker compose down            # add -v to delete the data and models volumes too
 ```
 
 ## Security notes

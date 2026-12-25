@@ -6,7 +6,7 @@
 #
 # Idempotent. Steps (each one checks before it changes anything):
 #   1. prerequisites: the proxy imports sites/*.caddy, its network and container exist, DNS points here
-#   2. /opt/ocr: compose files + Caddy site fetched from GitHub (OCR_REF, under backend/); .env created once
+#   2. /opt/alex/alex_ocr: compose files + Caddy site fetched from GitHub (OCR_REF, under backend/); .env created once
 #      (chmod 600; no secret to generate — auth verifies Alex tokens) — on updates only OCR_IMAGE is rewritten
 #   3. docker compose pull + up (never builds on the host)
 #   4. OCR models downloaded into the ocr_models volume when the manifest is missing/stale
@@ -20,7 +20,7 @@ REPO=${OCR_REPO:-eflorent2020/openpaddle}
 REF=${OCR_REF:-main}                              # git ref for compose files + Caddy site
 IMAGE_TAG=${OCR_IMAGE_TAG:-main}                  # :main follows main; pin X.Y.Z for releases
 DOMAIN=${OCR_DOMAIN:-ocr.alex-app.fr}
-DIR=${OCR_DIR:-/opt/ocr}
+DIR=${OCR_DIR:-/opt/alex/alex_ocr}
 CADDY_DIR=${CADDY_DIR:-/opt/pianoml/edge/caddy}
 CADDY_CONTAINER=${CADDY_CONTAINER:-pianoml-edge-caddy-1}
 EDGE_NETWORK=${EDGE_NETWORK:-pianoml-edge}

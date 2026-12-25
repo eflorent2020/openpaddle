@@ -5,7 +5,7 @@
 #   systemctl start ocr-autodeploy.service        # deploy now
 #   journalctl -u ocr-autodeploy.service -f       # follow a run
 #   DRY_RUN=1 /usr/local/sbin/ocr-autodeploy      # pull and report, change nothing running
-#   echo 'ENABLED=0' >> /opt/ocr/autodeploy.env   # kill switch, no unit change needed
+#   echo 'ENABLED=0' >> /opt/alex/alex_ocr/autodeploy.env   # kill switch, no unit change needed
 #
 # It moves IMAGES ONLY. The compose files, .env, the edge Caddy site, and anything that is not an image
 # still go through deploy/install.sh. A stack follows the tag its .env points at: :main moves when a release
@@ -13,7 +13,7 @@
 set -Euo pipefail
 
 STACK=ocr
-DIR=${AUTODEPLOY_DIR:-/opt/ocr}
+DIR=${AUTODEPLOY_DIR:-/opt/alex/alex_ocr}
 SERVICES=${AUTODEPLOY_SERVICES:-api}      # only what CI publishes; never the database
 HEALTH=${AUTODEPLOY_HEALTH:-}
 WAIT=${AUTODEPLOY_WAIT:-300}                  # seconds a recreated service has to become healthy
