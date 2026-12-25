@@ -130,8 +130,8 @@ image is never removed.
 
 ### Automatic deploy (systemd timer)
 
-`backend/deploy/autodeploy.sh` is installed as `/usr/local/sbin/ocr-autodeploy` by step 7 of
-`backend/deploy/install.sh`, with `ocr-autodeploy.timer` waking it every 3 minutes. A run pulls `OCR_IMAGE`,
+`backend/deploy/autodeploy.sh` is installed as `/usr/local/sbin/alex-ocr-autodeploy` by step 7 of
+`backend/deploy/install.sh`, with `alex-ocr-autodeploy.timer` waking it every 3 minutes. A run pulls `OCR_IMAGE`,
 recreates `api` only when its container does not run the image the tag now points to, and waits for the container
 to become healthy — which is the image's own `HEALTHCHECK` on `/readyz`, with its 90 s start period for the model
 load. There is no readiness command here because the image carries no curl.
@@ -141,11 +141,11 @@ load. There is no readiness command here because the image carries no curl.
 `OCR_IMAGE_TAG=X.Y.Z` pins the host instead.
 
 ```bash
-systemctl start ocr-autodeploy.service                          # deploy now, without waiting for the tick
-journalctl -u ocr-autodeploy.service -f                         # follow a run
-DRY_RUN=1 /usr/local/sbin/ocr-autodeploy                        # pull and report, change nothing
+systemctl start alex-ocr-autodeploy.service                          # deploy now, without waiting for the tick
+journalctl -u alex-ocr-autodeploy.service -f                         # follow a run
+DRY_RUN=1 /usr/local/sbin/alex-ocr-autodeploy                        # pull and report, change nothing
 echo 'ENABLED=0' >> /opt/alex/alex_ocr/autodeploy.env                     # kill switch, no unit change
-systemctl disable --now ocr-autodeploy.timer                    # stop checking entirely
+systemctl disable --now alex-ocr-autodeploy.timer                    # stop checking entirely
 ```
 
 ## Operations

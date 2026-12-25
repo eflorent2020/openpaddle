@@ -1,6 +1,6 @@
-# Runs /usr/local/sbin/ocr-autodeploy once (deploy/autodeploy.sh, installed by deploy/install.sh).
-#   systemctl start ocr-autodeploy.service      # deploy now
-#   journalctl -u ocr-autodeploy.service -f     # follow
+# Runs /usr/local/sbin/alex-ocr-autodeploy once (deploy/autodeploy.sh, installed by deploy/install.sh).
+#   systemctl start alex-ocr-autodeploy.service      # deploy now
+#   journalctl -u alex-ocr-autodeploy.service -f     # follow
 [Unit]
 Description=ocr.alex-app.fr: deploy new images pushed by CI
 Requires=docker.service
@@ -10,7 +10,7 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 WorkingDirectory=/opt/alex/alex_ocr
-ExecStart=/usr/local/sbin/ocr-autodeploy
+ExecStart=/usr/local/sbin/alex-ocr-autodeploy
 # A cold Maven image plus a Java boot: generous, the timer never overlaps thanks to the script's flock.
 TimeoutStartSec=15min
 Nice=10
