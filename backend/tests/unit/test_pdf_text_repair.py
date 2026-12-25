@@ -52,3 +52,22 @@ def test_nothing_near_nothing_changed() -> None:
     chars = [_char("(cid:3)", 10, 10)]
     assert tr.repair_chars(chars, [("x", 100, 100)]) == 0
     assert tr.repair_chars(chars, []) == 0
+
+
+def test_ordinary_punctuation_is_not_suspicious() -> None:
+    assert not tr.suspicious("'") and not tr.suspicious("—") and not tr.suspicious("–")
+    chars = [_char("d", 10, 10), _char("'", 12, 10), _char("i", 13, 10)]
+    assert tr.repair_chars(chars, [("d", 10, 10), ("i", 12.6, 10), ("i", 13, 10)]) == 0
+    assert "".join(c["text"] for c in chars) == "d'i"
+
+
+def test_letter_needs_confirmation_cid_takes_pdfium_reading() -> None:
+    chars = [_char("Œ", 10, 10)]
+    assert tr.repair_chars(chars, [("x", 10, 10)]) == 0, "œ kept unless pdfium reads the candidate"
+    chars = [_char("(cid:7)", 10, 10)]
+    assert tr.repair_chars(chars, [("\u03b1", 10, 10)]) == 1
+    assert chars[0]["text"] == "\u03b1"
+    chars = [_char("(cid:7)", 10, 10)]
+    assert tr.repair_chars(chars, [("\uf06c", 10, 10)]) == 0, (
+        "private-use glyph (Symbol font): left unmapped"
+    )
