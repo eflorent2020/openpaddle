@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# ocr-autodeploy: deploy the images CI has just published, without waiting for a human.
+# alex-ocr-autodeploy: deploy the images CI has just published, without waiting for a human.
 #
-# Installed by deploy/install.sh, run by the systemd timer ocr-autodeploy.timer every 3 minutes:
-#   systemctl start ocr-autodeploy.service        # deploy now
-#   journalctl -u ocr-autodeploy.service -f       # follow a run
-#   DRY_RUN=1 /usr/local/sbin/ocr-autodeploy      # pull and report, change nothing running
+# Installed by deploy/install.sh, run by the systemd timer alex-ocr-autodeploy.timer every 3 minutes:
+#   systemctl start alex-ocr-autodeploy.service        # deploy now
+#   journalctl -u alex-ocr-autodeploy.service -f       # follow a run
+#   DRY_RUN=1 /usr/local/sbin/alex-ocr-autodeploy      # pull and report, change nothing running
 #   echo 'ENABLED=0' >> /opt/alex/alex_ocr/autodeploy.env   # kill switch, no unit change needed
 #
 # It moves IMAGES ONLY. The compose files, .env, the edge Caddy site, and anything that is not an image
@@ -12,12 +12,12 @@
 # is merged to main (CONTRIBUTING.md), so this deploys releases — not experiments. Pin X.Y.Z in .env to freeze.
 set -Euo pipefail
 
-STACK=ocr
+STACK=alex-ocr
 DIR=${AUTODEPLOY_DIR:-/opt/alex/alex_ocr}
 SERVICES=${AUTODEPLOY_SERVICES:-api}      # only what CI publishes; never the database
 HEALTH=${AUTODEPLOY_HEALTH:-}
 WAIT=${AUTODEPLOY_WAIT:-300}                  # seconds a recreated service has to become healthy
-STATE=${AUTODEPLOY_STATE:-/var/lib/ocr-autodeploy/state.json}
+STATE=${AUTODEPLOY_STATE:-/var/lib/alex-ocr-autodeploy/state.json}
 DRY_RUN=${DRY_RUN:-0}
 
 log() { echo "[$(date -u +%FT%TZ)] $*"; }
