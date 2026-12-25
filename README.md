@@ -1,4 +1,4 @@
-# openpaddle — Document-to-Markdown
+# alex_ocr — Document-to-Markdown
 
 Monorepo with two projects:
 
@@ -11,4 +11,4 @@ Each project is self-contained: its own build, tests, Docker image and docs. Sta
 [backend/README.md](backend/README.md). Deployment is in [backend/DEPLOY.md](backend/DEPLOY.md).
 
 CI/CD is in [`.github/workflows/`](.github/workflows/). The backend workflows run only when
-`backend/` or the workflows change, and they publish `ghcr.io/eflorent2020/openpaddle`.
+`backend/` or the workflows change, and they publish `ghcr.io/eflorent2020/alex_ocr`.

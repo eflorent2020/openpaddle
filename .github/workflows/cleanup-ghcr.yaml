@@ -19,9 +19,7 @@ jobs:
     steps:
       - name: Package name
         id: pkg
-        env:
-          REPO_NAME: ${{ github.event.repository.name }}
-        run: echo "name=${REPO_NAME,,}" >> "$GITHUB_OUTPUT"
+        run: echo "name=alex_ocr" >> "$GITHUB_OUTPUT"
 
       - name: Delete untagged versions
         uses: actions/delete-package-versions@v5

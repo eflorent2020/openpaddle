@@ -231,13 +231,13 @@ Memory stayed at 2.4 GB of the 8 GB limit after the run.
 ## Using the CI-built images
 
 `.github/workflows/build.yaml` (repository root) pushes the CPU image to GHCR after CI and an image smoke test pass:
-`ghcr.io/eflorent2020/openpaddle:main` (every push to `main`), `:sha-<12>` (every build), and
+`ghcr.io/eflorent2020/alex_ocr:main` (every push to `main`), `:sha-<12>` (every build), and
 `:X.Y.Z` / `:X.Y` / `:latest` for `vX.Y.Z` tags. To run from the registry instead of building on
 the host:
 
 ```bash
 # .env on the host
-OCR_IMAGE=ghcr.io/eflorent2020/openpaddle:1.2.3     # pin a release (or :main to follow main)
+OCR_IMAGE=ghcr.io/eflorent2020/alex_ocr:1.2.3     # pin a release (or :main to follow main)
 
 # private repository -> private package: log in once with a token that has read:packages
 echo "$GHCR_TOKEN" | docker login ghcr.io -u <github-user> --password-stdin

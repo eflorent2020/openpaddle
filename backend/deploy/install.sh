@@ -26,7 +26,7 @@ CADDY_CONTAINER=${CADDY_CONTAINER:-pianoml-edge-caddy-1}
 EDGE_NETWORK=${EDGE_NETWORK:-pianoml-edge}
 OCR_LANGUAGES_DEFAULT=${OCR_LANGUAGES_DEFAULT:-fr,en,de,es,it,pt,nl}  # Latin model set + en
 
-IMAGE="ghcr.io/${REPO,,}:${IMAGE_TAG}"
+IMAGE="ghcr.io/${REPO%%/*}/alex_ocr:${IMAGE_TAG}"
 SUBDIR=${OCR_SUBDIR:-backend}                    # the backend project inside the monorepo
 RAW="https://raw.githubusercontent.com/${REPO}/${REF}/${SUBDIR}"
 
