@@ -90,9 +90,7 @@ class AlexDesktop:
 
     def _check(self, response: httpx.Response, what: str, expected: int = 200) -> None:
         if response.status_code != expected:
-            raise RuntimeError(
-                f"Alex {what} failed: {response.status_code} {_problem(response)}"
-            )
+            raise RuntimeError(f"Alex {what} failed: {response.status_code} {_problem(response)}")
 
     def _authorize(self) -> None:
         """PKCE + state + dpop_jkt, then approve; parse redirectTo instead of a loopback server."""
