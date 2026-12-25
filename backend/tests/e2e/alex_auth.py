@@ -66,7 +66,14 @@ class AlexDesktop:
     # ---- login and device approval
 
     def login(self) -> None:
-        self._check(self._client.post("/auth/login", json=self._credentials()), "login")
+        # The API checks CSRF on /auth/login too: get the token first, then a fresh one for the signed-in session.
+        self._check(self._client.get("/auth/csrf"), "csrf", expected=204)
+        self._check(
+            self._client.post(
+                "/auth/login", json=self._credentials(), headers=self._csrf_headers()
+            ),
+            "login",
+        )
         self._check(self._client.get("/auth/csrf"), "csrf", expected=204)
         self._authorize()
         self._store(
