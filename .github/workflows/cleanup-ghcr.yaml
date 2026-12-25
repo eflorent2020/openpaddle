@@ -19,7 +19,7 @@ jobs:
     steps:
       - name: Package name
         id: pkg
-        run: echo "name=alex_ocr" >> "$GITHUB_OUTPUT"
+        run: echo "name=alex-ocr" >> "$GITHUB_OUTPUT"
 
       - name: Delete untagged versions
         uses: actions/delete-package-versions@v5
