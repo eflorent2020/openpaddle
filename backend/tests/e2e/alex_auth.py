@@ -67,14 +67,14 @@ class AlexDesktop:
 
     def login(self) -> None:
         # The API checks CSRF on /auth/login too: get the token first, then a fresh one for the signed-in session.
-        self._check(self._client.get("/auth/csrf"), "csrf", expected=204)
+        self._csrf_token()
         self._check(
             self._client.post(
                 "/auth/login", json=self._credentials(), headers=self._csrf_headers()
             ),
             "login",
         )
-        self._check(self._client.get("/auth/csrf"), "csrf", expected=204)
+        self._csrf_token()
         self._authorize()
         self._store(
             self._token_request(
@@ -91,6 +91,15 @@ class AlexDesktop:
 
     def _credentials(self) -> dict[str, str]:
         return {"email": self._email, "password": self._password}
+
+    def _csrf_token(self) -> None:
+        """XSRF-TOKEN cookie present, like the site: after login the first GET /auth/csrf only clears the old
+        token, the next one sets the new one."""
+        for _ in range(2):
+            self._check(self._client.get("/auth/csrf"), "csrf", expected=204)
+            if self._client.cookies.get("XSRF-TOKEN"):
+                return
+        raise RuntimeError("Alex csrf: no XSRF-TOKEN cookie")
 
     def _csrf_headers(self) -> dict[str, str]:
         return {"X-XSRF-TOKEN": self._client.cookies.get("XSRF-TOKEN", "")}
