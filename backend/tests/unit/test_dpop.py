@@ -1,4 +1,4 @@
-"""DPoP verifier internals (e-actes.app DESIGN.md §2): JWKS cache rhythm, bounded
+"""DPoP verifier internals (alex-app.fr DESIGN.md §2): JWKS cache rhythm, bounded
 replay set, and the external URL (htu) behind the reverse proxy."""
 
 from __future__ import annotations

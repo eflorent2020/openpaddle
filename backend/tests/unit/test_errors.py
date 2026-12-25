@@ -6,7 +6,7 @@ from app.core.exceptions import ERROR_CATALOG, AppError
 
 # PROMPT §5 error table — the contract.
 EXPECTED_STATUSES = {
-    # e-actes.app DESIGN.md §2 (DPoP-bound access tokens)
+    # alex-app.fr DESIGN.md §2 (DPoP-bound access tokens)
     "INVALID_TOKEN": 401,
     "INSUFFICIENT_SCOPE": 403,
     "INVALID_BASE64": 400,

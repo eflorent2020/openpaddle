@@ -1,4 +1,4 @@
-"""Admin CLI: backup-db (identity lives in e-actes.app — no local user/key commands)."""
+"""Admin CLI: backup-db (identity lives in alex-app.fr — no local user/key commands)."""
 
 from __future__ import annotations
 

@@ -4,8 +4,8 @@ Date: 2026-12-11 · Scope: full application code at Phase 8 · Method: item-by-i
 PROMPT §4 against the implementation, plus targeted tests and measured resource probes.
 Verdicts: ✅ implemented & tested · ⚠️ implemented with documented caveat · 🔧 fixed in this phase ·
 ❗ open finding (needs a decision, §6).
-**Update 2026-12-21:** authentication changed from API keys to e-actes DPoP-bound ES256 tokens
-(e-actes.app `DESIGN.md` §2). §2 is rewritten for the new design; key/pepper/registration
+**Update 2026-12-21:** authentication changed from API keys to Alex DPoP-bound ES256 tokens
+(alex-app.fr `DESIGN.md` §2). §2 is rewritten for the new design; key/pepper/registration
 findings below are marked superseded, kept for the audit history.
 
 ## 1. Input detection & limits
@@ -23,9 +23,9 @@ findings below are marked superseded, kept for the audit history.
 | PDF page count + per-page pixel budget before rasterizing | ✅ | `classifier.py` (limits before heavy work, 413 with counts), `rasterizer.py` (DPI scaled down to fit `PDF_RASTER_MAX_PIXELS`, warning); measured below |
 | `.docm` / `.doc` / encrypted / IRM rejection | ✅ | `safety.py::check_docx_package` (vbaProject/macroEnabled content types, OLE signature); PDF empty-password attempt then `PDF_ENCRYPTED` (pdfium err code 4); tests |
 
-## 2. Auth (e-actes DPoP tokens — supersedes the Phase 8 API-key audit)
+## 2. Auth (Alex DPoP tokens — supersedes the Phase 8 API-key audit)
 
-Contract: e-actes.app `DESIGN.md` §2 · implementation: `core/dpop.py`, `api/dependencies.py` ·
+Contract: alex-app.fr `DESIGN.md` §2 · implementation: `core/dpop.py`, `api/dependencies.py` ·
 tests mint **real** ES256 tokens/proofs (`tests/fixtures/dpop.py`) against a local `JwksServer`.
 
 | Item | Verdict | Evidence |
@@ -95,7 +95,7 @@ the main API-process spike; `MAX_IMAGE_PIXELS` is configurable downward for smal
    worse, an operator who forgot `API_KEY_PEPPER` got the 60-char comment text as the pepper,
    which passes the ≥32-char check. Comments moved to their own line; a test forbids the
    pattern (`test_env_example_has_no_inline_comment_after_empty_value`).
-   *Superseded in part by the e-actes DPoP auth change: `API_KEY_PEPPER` and
+   *Superseded in part by the Alex DPoP auth change: `API_KEY_PEPPER` and
    `REGISTRATION_ENABLED` no longer exist; the empty-value comment rule and its test remain.*
 1. 🔧 SIGTERM test: uvicorn ≥ 0.29 completes the graceful shutdown and then re-raises the
    signal (exit status −15 by design); the test now asserts the shutdown path ran
@@ -123,7 +123,7 @@ the main API-process spike; `MAX_IMAGE_PIXELS` is configurable downward for smal
   `--workers 1` (stated in code + README); Redis interface ready.
 - **Best-effort usage recording**: a DB outage at record time loses one metering row
   (logged, never masks the response).
-- ~~Pepper rotation invalidates all keys~~ — superseded by the e-actes DPoP auth change:
+- ~~Pepper rotation invalidates all keys~~ — superseded by the Alex DPoP auth change:
   no pepper exists; signing keys rotate at the issuer (JWKS, daily) and tokens live ≤ 5 min.
 - **SQLite on local disk only** (WAL requires POSIX locks); Litestream/`.backup` for backups.
 - **Paddle pin 3.2.2**: upgrade only after upstream oneDNN fix (PR #79916) + re-run the

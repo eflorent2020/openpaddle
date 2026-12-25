@@ -1,6 +1,6 @@
-"""DPoP-bound ES256 access tokens issued by e-actes.app (DESIGN.md §2).
+"""DPoP-bound ES256 access tokens issued by alex-app.fr (DESIGN.md §2).
 
-The API (`api.e-actes.app`) is the identity provider of the e-actes services; this
+The API (`api.alex-app.fr`) is the identity provider of the Alex services; this
 service only verifies, offline, what it presents. For every request, in this order:
 
 1. `Authorization: DPoP <jwt>` — never `Bearer`: a DPoP-bound token must not be

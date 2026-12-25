@@ -39,10 +39,10 @@ def test_assumed_defaults() -> None:
 
 
 def test_auth_defaults_follow_design() -> None:
-    """e-actes.app DESIGN.md: issuer, resource -> scope, client, roles; JWKS derived."""
+    """alex-app.fr DESIGN.md: issuer, resource -> scope, client, roles; JWKS derived."""
     s = make()
-    assert s.auth_issuer == "https://api.e-actes.app"
-    assert s.auth_jwks_url == "https://api.e-actes.app/.well-known/jwks.json"
+    assert s.auth_issuer == "https://api.alex-app.fr"
+    assert s.auth_jwks_url == "https://api.alex-app.fr/.well-known/jwks.json"
     assert s.auth_resource == "https://ocr.alex-app.fr"
     assert s.auth_client_id == "alex-desktop"
     assert s.auth_scope == "ocr:convert"
@@ -80,14 +80,14 @@ def test_empty_env_values_mean_default(monkeypatch: pytest.MonkeyPatch) -> None:
     assert s.cors_origins == []
     assert s.docs_enabled is None
     assert s.ocr_preload_languages == ["fr"]
-    assert s.auth_jwks_url == "https://api.e-actes.app/.well-known/jwks.json"
+    assert s.auth_jwks_url == "https://api.alex-app.fr/.well-known/jwks.json"
 
 
 def test_env_example_loads_with_documented_defaults() -> None:
     s = Settings(_env_file=PROJECT_ROOT / ".env.example")
     assert s.app_env == "development"
     assert s.cors_origins == []
-    assert s.auth_issuer == "https://api.e-actes.app"
+    assert s.auth_issuer == "https://api.alex-app.fr"
     assert s.ocr_languages[:2] == ["fr", "en"]
     assert s.ocr_default_language == "fr"
     assert s.ocr_preload_languages == ["fr"]

@@ -1,7 +1,7 @@
 """Application settings (pydantic-settings). Single source: PROMPT §8 / ARCHITECTURE §11.
 
 Every variable is overridable via environment or `.env`. Validation covers ranges, enums,
-the language allowlist and the DATABASE_URL scheme. Auth follows e-actes.app/DESIGN.md §2:
+the language allowlist and the DATABASE_URL scheme. Auth follows alex-app.fr/DESIGN.md §2:
 the API is the identity provider, this service verifies its DPoP-bound ES256 tokens.
 """
 
@@ -52,8 +52,8 @@ class Settings(BaseSettings):
     # --- database ---
     database_url: str = "sqlite:///./data/app.db"
 
-    # --- auth (e-actes.app DESIGN.md §2: DPoP-bound ES256 access tokens) ---
-    auth_issuer: str = "https://api.e-actes.app"
+    # --- auth (alex-app.fr DESIGN.md §2: DPoP-bound ES256 access tokens) ---
+    auth_issuer: str = "https://api.alex-app.fr"
     auth_jwks_url: str = ""  # empty -> {auth_issuer}/.well-known/jwks.json
     auth_resource: str = "https://ocr.alex-app.fr"  # the audience a token must carry
     auth_client_id: str = "alex-desktop"

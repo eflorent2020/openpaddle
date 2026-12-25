@@ -86,7 +86,7 @@ def test_model_defaults_and_schema(tmp_path: Path) -> None:
     engine = create_engine(f"sqlite:///{tmp_path}/schema.db")
     Base.metadata.create_all(engine)  # tests may create_all; Alembic owns non-test schemas
     tables = set(inspect(engine).get_table_names())
-    assert tables == {"usage_records"}  # identity lives in e-actes.app: no users/keys tables
+    assert tables == {"usage_records"}  # identity lives in alex-app.fr: no users/keys tables
     with Session(engine) as session:
         record = UsageRecord(
             request_id="r1",

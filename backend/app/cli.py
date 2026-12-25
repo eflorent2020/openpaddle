@@ -1,7 +1,7 @@
 """Admin CLI: download-models + backup-db.
 
-Identity lives in e-actes.app (the identity provider, DESIGN.md): there are no local
-users or API keys to manage here. Access is granted by the e-actes account's roles
+Identity lives in alex-app.fr (the identity provider, DESIGN.md): there are no local
+users or API keys to manage here. Access is granted by the Alex account's roles
 (CUSTOMER or FREEBIE) and the `ocr:convert` scope of its desktop-app tokens.
 
 download-models builds one pipeline per distinct model set needed by

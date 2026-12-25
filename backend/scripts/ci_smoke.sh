@@ -2,7 +2,7 @@
 # Smoke test of a built image (CI, before any push; also runnable locally):
 #   scripts/ci_smoke.sh ocr-api:cpu
 # Needs python3 with pyjwt[crypto] on the host: scripts/smoke_auth.py is the fake issuer
-# (e-actes.app DESIGN.md §1/§2) that mints the DPoP-bound token and the per-request proofs.
+# (alex-app.fr DESIGN.md §1/§2) that mints the DPoP-bound token and the per-request proofs.
 # 1. the OCR stack imports inside the image (system libraries present: libGL, libgomp, glib);
 # 2. native-only server (OCR_ENGINE=none): migrations ran, /readyz is ready, a token from the
 #    local fake issuer converts a DOCX with curl through both transports, then .doc/.odt

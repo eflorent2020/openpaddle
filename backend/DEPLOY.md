@@ -13,7 +13,7 @@ Internet ──443──► Caddy (shared, already on the host; owns ports 80/44
               shared Docker network (EDGE_NETWORK)
                     │
                     ▼
-   /opt/ocr  (Compose project "ocr")
+   /opt/alex/alex_ocr  (Compose project "ocr")
      api  ── alias ocr-api, port 8000 inside the network only, NO published port
        ├─ volume ocr_data    SQLite (usage history)
        └─ volume ocr_models  PaddleOCR models
@@ -34,7 +34,7 @@ Host facts this relies on (checked 2026-12-11): Debian 13 trixie (same base as o
 
 | What | Where |
 |---|---|
-| Compose files + `.env` | `/opt/ocr/` |
+| Compose files + `.env` | `/opt/alex/alex_ocr/` |
 | Our Caddy site file | `/opt/pianoml/edge/caddy/sites/ocr.caddy` (from `deploy/caddy/ocr.caddy`) |
 | Data (SQLite) | Docker volume `ocr_data` |
 | Models | Docker volume `ocr_models` |
@@ -63,8 +63,8 @@ ssh root@poney.pianoml.org 'OCR_IMAGE_TAG=1.0.0 bash -s' < backend/deploy/instal
 The script does the following, in order:
 1. Checks the prerequisites below: the proxy hook, the network, the Caddy container, and that
    DNS points at this host.
-2. Writes `/opt/ocr` and creates `.env` once (`chmod 600`; no secret to generate — auth is
-   verified against the e-actes API's public JWKS). On later runs it
+2. Writes `/opt/alex/alex_ocr` and creates `.env` once (`chmod 600`; no secret to generate — auth is
+   verified against the Alex API's public JWKS). On later runs it
    only updates `OCR_IMAGE`.
 3. Runs `docker compose pull && up -d --no-build`.
 4. Downloads the OCR models if they are missing.
@@ -79,7 +79,7 @@ Settings (env vars): `OCR_DOMAIN` (default `ocr.alex-app.fr`), `OCR_IMAGE_TAG`, 
 
 ```bash
 # 1. Code (later: only the compose files, deploy/ and .env; the image comes from the registry)
-git clone <repo> /opt/ocr && cd /opt/ocr
+git clone <repo> /opt/alex/alex_ocr && cd /opt/alex/alex_ocr
 
 # 2. Configuration
 cp .env.example .env && chmod 600 .env
@@ -89,7 +89,7 @@ cp .env.example .env && chmod 600 .env
 #      COMPOSE_PROFILES=cpu
 #      EDGE_NETWORK=pianoml-edge
 #    APP_ENV is forced to production by docker-compose.prod.yml. Auth needs no local secret:
-#    tokens are issued by the e-actes API (AUTH_ISSUER, default https://api.e-actes.app) and
+#    tokens are issued by the Alex API (AUTH_ISSUER, default https://api.alex-app.fr) and
 #    verified offline against its public JWKS.
 
 # 3. Build and start (the entrypoint checks the configuration and migrates the database)
@@ -116,7 +116,7 @@ the host's Caddy version before each change.
 ## Updating
 
 ```bash
-cd /opt/ocr && git pull
+cd /opt/alex/alex_ocr && git pull
 docker compose build && docker compose up -d     # recreates api only if the image/config changed
 # only if deploy/caddy/ocr.caddy changed:
 install -m 0644 deploy/caddy/ocr.caddy /opt/pianoml/edge/caddy/sites/ocr.caddy
@@ -144,7 +144,7 @@ load. There is no readiness command here because the image carries no curl.
 systemctl start ocr-autodeploy.service                          # deploy now, without waiting for the tick
 journalctl -u ocr-autodeploy.service -f                         # follow a run
 DRY_RUN=1 /usr/local/sbin/ocr-autodeploy                        # pull and report, change nothing
-echo 'ENABLED=0' >> /opt/ocr/autodeploy.env                     # kill switch, no unit change
+echo 'ENABLED=0' >> /opt/alex/alex_ocr/autodeploy.env                     # kill switch, no unit change
 systemctl disable --now ocr-autodeploy.timer                    # stop checking entirely
 ```
 
@@ -160,10 +160,10 @@ systemctl disable --now ocr-autodeploy.timer                    # stop checking 
     "import sqlite3; s=sqlite3.connect('/app/data/app.db'); d=sqlite3.connect('/app/data/backup.db'); s.backup(d); d.close()"
   docker compose cp api:/app/data/backup.db ./ocr-$(date +%F).db && docker compose exec -T api rm /app/data/backup.db
   ```
-- **Identity and roles:** accounts, devices and revocation are managed in the e-actes API
-  (www.e-actes.app), not here. A user needs the `CUSTOMER` or `FREEBIE` role to convert.
-  On a local e-actes stack, give a test user access with
-  `UPDATE eactes.app_user SET roles='{USER,CUSTOMER}' WHERE email='…'` (see DESIGN.md §3).
+- **Identity and roles:** accounts, devices and revocation are managed in the Alex API
+  (www.alex-app.fr), not here. A user needs the `CUSTOMER` or `FREEBIE` role to convert.
+  On a local Alex stack, give a test user access with
+  `UPDATE alex.app_user SET roles='{USER,CUSTOMER}' WHERE email='…'` (see DESIGN.md §3).
 - **Models (Phase 5):** downloaded once into `ocr_models` with
   `docker compose exec api python -m app.cli download-models`; workers never download on their own
   (ARCHITECTURE §6.2). Re-run it after changing `OCR_LANGUAGES`, `OCR_PRELOAD_LANGUAGES`, an
@@ -176,7 +176,7 @@ systemctl disable --now ocr-autodeploy.timer                    # stop checking 
 rm /opt/pianoml/edge/caddy/sites/ocr.caddy
 docker exec pianoml-edge-caddy-1 caddy validate --config /etc/caddy/Caddyfile \
   && docker exec pianoml-edge-caddy-1 caddy reload --config /etc/caddy/Caddyfile
-cd /opt/ocr && docker compose down            # add -v to delete the data and models volumes too
+cd /opt/alex/alex_ocr && docker compose down            # add -v to delete the data and models volumes too
 ```
 
 ## Security notes
@@ -184,7 +184,7 @@ cd /opt/ocr && docker compose down            # add -v to delete the data and mo
 - Only Caddy is exposed; the API container has no published port (see above).
 - The shared network is flat: containers on it can reach each other's internal ports. Nothing on our
   side listens anywhere but 8000, and the database is a file inside our volume.
-- `.env` no longer holds a secret (auth is verified against the e-actes API's public JWKS);
+- `.env` no longer holds a secret (auth is verified against the Alex API's public JWKS);
   it stays `chmod 600` and never committed as a matter of hygiene.
 - The DPoP proof's `htu` must equal `AUTH_RESOURCE` + the request path: no `Host` or
   `X-Forwarded-*` header is trusted for it. `AUTH_RESOURCE` must be the public URL clients call.
@@ -201,21 +201,21 @@ gh workflow run e2e.yaml --repo eflorent2020/openpaddle && gh run watch --repo e
 ```
 
 It uses the repository secrets `OCR_E2E_EMAIL`/`OCR_E2E_PASSWORD` (the dedicated
-`e2e@e-actes.app` account on the e-actes API, role `CUSTOMER` or `FREEBIE`) and the repository
-variable `OCR_E2E_URL`; `OCR_E2E_API` (optional, default `https://api.e-actes.app`) selects the
-e-actes API. The suite signs in, approves a device named `e2e-ci` through the OAuth consent
+`e2e@alex-app.fr` account on the Alex API, role `CUSTOMER` or `FREEBIE`) and the repository
+variable `OCR_E2E_URL`; `OCR_E2E_API` (optional, default `https://api.alex-app.fr`) selects the
+Alex API. The suite signs in, approves a device named `e2e-ci` through the OAuth consent
 API, and revokes it at the end. To point it at another deployment, pass `-f url=https://…`.
-To rotate the credentials: change the account's password on www.e-actes.app (this also revokes
+To rotate the credentials: change the account's password on www.alex-app.fr (this also revokes
 its devices), then `gh secret set OCR_E2E_PASSWORD`.
 
 **Locally:**
 
 ```bash
-OCR_E2E_URL=https://ocr.alex-app.fr OCR_E2E_EMAIL=e2e@e-actes.app OCR_E2E_PASSWORD=<password> \
+OCR_E2E_URL=https://ocr.alex-app.fr OCR_E2E_EMAIL=e2e@alex-app.fr OCR_E2E_PASSWORD=<password> \
   .venv/bin/pytest -m e2e -s tests/e2e
 ```
 
-Use the dedicated `e2e@e-actes.app` account (role `CUSTOMER` or `FREEBIE` on the e-actes API),
+Use the dedicated `e2e@alex-app.fr` account (role `CUSTOMER` or `FREEBIE` on the Alex API),
 so its credits stay apart from real users.
 
 First run on poney (2026-12-11, CPU image `69c034d`, `OCR_CPUS=6`): 13/13 tests passed.

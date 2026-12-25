@@ -1,4 +1,4 @@
-"""DPoP authentication through the API (e-actes.app DESIGN.md §2).
+"""DPoP authentication through the API (alex-app.fr DESIGN.md §2).
 
 Every refusal is 401 INVALID_TOKEN with `WWW-Authenticate: DPoP error="invalid_token",
 algs="ES256"` and the same message — the client never learns which check failed. A valid
@@ -189,7 +189,7 @@ def test_token_claim_rules(client: TestClient, issuer: Any) -> None:
     identity = login(issuer)
     cases = [
         {"iss": "https://evil.test"},
-        {"aud": "https://mcp.e-actes.app"},
+        {"aud": "https://mcp.alex-app.fr"},
         {"client_id": "another-client"},
         {"exp": int(time.time()) - 120},  # beyond the 60 s skew
         {"nbf": int(time.time()) + 120},
