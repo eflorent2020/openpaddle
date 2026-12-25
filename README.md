@@ -4,7 +4,7 @@ Monorepo with two projects:
 
 | Directory | What | Status |
 |---|---|---|
-| [`backend/`](backend/) | Document-to-Markdown API (FastAPI, PaddleOCR PP-StructureV3): DOCX, PDF and images to GitHub-Flavored Markdown | alpha, deployed at https://ocr.e-actes.app |
+| [`backend/`](backend/) | Document-to-Markdown API (FastAPI, PaddleOCR PP-StructureV3): DOCX, PDF and images to GitHub-Flavored Markdown | alpha, deployed at https://ocr.alex-app.fr |
 | [`frontend/`](frontend/) | web client | not started |
 
 Each project is self-contained: its own build, tests, Docker image and docs. Start with

@@ -125,7 +125,7 @@ the process with a readable message. The ones you are most likely to change:
 | `APP_ENV` | `development` | `production` turns off docs by default |
 | `AUTH_ISSUER` | `https://api.e-actes.app` | the e-actes API that issues tokens; local stack: `http://localhost:8085/api` |
 | `AUTH_JWKS_URL` | `{issuer}/.well-known/jwks.json` | where the ES256 verification keys are fetched (empty = derived from the issuer) |
-| `AUTH_RESOURCE` | `https://ocr.e-actes.app` | the audience (`aud`) a token must carry, and the base of the DPoP proof's `htu` (= `AUTH_RESOURCE` + path): the public URL clients call |
+| `AUTH_RESOURCE` | `https://ocr.alex-app.fr` | the audience (`aud`) a token must carry, and the base of the DPoP proof's `htu` (= `AUTH_RESOURCE` + path): the public URL clients call |
 | `AUTH_CLIENT_ID` / `AUTH_SCOPE` | `eactes-desktop` / `ocr:convert` | required token client and scope |
 | `AUTH_ROLES` | `CUSTOMER,FREEBIE` | the account needs one of these roles |
 | `DOCS_ENABLED` | dev: true, prod: false | Swagger UI `/docs`, ReDoc `/redoc` |
@@ -201,7 +201,7 @@ the full contract is `DESIGN.md` in the e-actes.app repository
 **Getting credentials** (done by the e-actes desktop app, DESIGN.md §1): an OAuth
 authorization-code + PKCE flow in the **system browser**, with the user's consent at
 `https://www.e-actes.app/autoriser`. The result is a **DPoP-bound ES256 access token**
-(5 min lifetime) for the resource `https://ocr.e-actes.app`, scope `ocr:convert`, plus a
+(5 min lifetime) for the resource `https://ocr.alex-app.fr`, scope `ocr:convert`, plus a
 refresh token. The account must have the `CUSTOMER` or `FREEBIE` role. The token is bound
 to a P-256 key held by the app (`cnf.jkt` = the key's RFC 7638 thumbprint).
 
@@ -559,7 +559,7 @@ that account, approves a device named `e2e-ci` through the OAuth consent API, an
 at the end:
 
 ```bash
-OCR_E2E_URL=https://ocr.e-actes.app OCR_E2E_EMAIL=e2e@e-actes.app OCR_E2E_PASSWORD=… \
+OCR_E2E_URL=https://ocr.alex-app.fr OCR_E2E_EMAIL=e2e@e-actes.app OCR_E2E_PASSWORD=… \
   .venv/bin/pytest -m e2e -s tests/e2e
 # OCR_E2E_API (default https://api.e-actes.app) points at another e-actes API if needed.
 ```

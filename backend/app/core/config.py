@@ -55,7 +55,7 @@ class Settings(BaseSettings):
     # --- auth (e-actes.app DESIGN.md §2: DPoP-bound ES256 access tokens) ---
     auth_issuer: str = "https://api.e-actes.app"
     auth_jwks_url: str = ""  # empty -> {auth_issuer}/.well-known/jwks.json
-    auth_resource: str = "https://ocr.e-actes.app"  # the audience a token must carry
+    auth_resource: str = "https://ocr.alex-app.fr"  # the audience a token must carry
     auth_client_id: str = "eactes-desktop"
     auth_scope: str = "ocr:convert"
     auth_roles: CsvList = Field(default_factory=lambda: ["CUSTOMER", "FREEBIE"])

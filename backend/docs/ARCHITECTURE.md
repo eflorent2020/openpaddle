@@ -838,7 +838,7 @@ flagged for approval** (PROMPT requires flagging; ★ = new proposal from Phase 
 | DATABASE_URL | sqlite:///./data/app.db | OCR_LANGUAGES | ★en,fr,de,es,it,pt,nl,ru,uk,ar,ja,ko,zh,el,th |
 | AUTH_ISSUER | https://api.e-actes.app | OCR_DEFAULT_LANGUAGE | fr (R6, approved) |
 | AUTH_JWKS_URL | empty → {issuer}/.well-known/jwks.json | OCR_PRELOAD_LANGUAGES | ★= default language |
-| AUTH_RESOURCE | https://ocr.e-actes.app | OCR_MAX_LOADED_LANGUAGES | ★1 (RAM, R5) |
+| AUTH_RESOURCE | https://ocr.alex-app.fr | OCR_MAX_LOADED_LANGUAGES | ★1 (RAM, R5) |
 | CORS_ORIGINS | [] (off) | OCR_MODEL_DIR | ./models |
 | DOCS_ENABLED | true dev / false prod | OCR_ENABLE_TABLES | true |
 | MAX_UPLOAD_SIZE_MB | **25** | OCR_ENABLE_FORMULA | ★false (R2) |

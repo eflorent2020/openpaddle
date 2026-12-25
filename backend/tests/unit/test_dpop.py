@@ -28,7 +28,7 @@ CONFIG = DpopConfig(
     scope="ocr:convert",
     roles=frozenset({"CUSTOMER", "FREEBIE"}),
 )
-URL = "https://ocr.e-actes.app/v1/convert"
+URL = "https://ocr.alex-app.fr/v1/convert"
 
 
 def make_authenticator(

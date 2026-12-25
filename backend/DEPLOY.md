@@ -8,7 +8,7 @@ proxy. Draft: images are built on the host for now; CI-built registry images com
 ```
 Internet ──443──► Caddy (shared, already on the host; owns ports 80/443 + Let's Encrypt)
                     │  imports  <caddy dir>/sites/*.caddy
-                    │  sites/ocr.caddy:  ocr.e-actes.app → ocr-api:8000
+                    │  sites/ocr.caddy:  ocr.alex-app.fr → ocr-api:8000
                     ▼
               shared Docker network (EDGE_NETWORK)
                     │
@@ -41,7 +41,7 @@ Host facts this relies on (checked 2026-12-11): Debian 13 trixie (same base as o
 
 ## Prerequisites
 
-1. **DNS:** `ocr.e-actes.app` A → the host (done). Caddy asks Let's Encrypt for the certificate as
+1. **DNS:** `ocr.alex-app.fr` A → the host (done). Caddy asks Let's Encrypt for the certificate as
    soon as it loads the site file, so the record must resolve first; repeated failed validations
    hit Let's Encrypt rate limits. No AAAA record unless it points to the host too.
 2. **The proxy imports `sites/*.caddy`.** Check:
@@ -72,7 +72,7 @@ The script does the following, in order:
    site file and reloads nothing.
 6. Checks `https://<domain>/healthz` and `/readyz`.
 
-Settings (env vars): `OCR_DOMAIN` (default `ocr.e-actes.app`), `OCR_IMAGE_TAG`, `OCR_REF`
+Settings (env vars): `OCR_DOMAIN` (default `ocr.alex-app.fr`), `OCR_IMAGE_TAG`, `OCR_REF`
 (git ref for the compose files), `OCR_LANGUAGES_DEFAULT`.
 
 ## First installation (manual, until CI images)
@@ -104,8 +104,8 @@ docker exec pianoml-edge-caddy-1 caddy validate --config /etc/caddy/Caddyfile \
   && docker exec pianoml-edge-caddy-1 caddy reload --config /etc/caddy/Caddyfile
 
 # 5. Check
-curl -sS https://ocr.e-actes.app/healthz      # {"status":"ok"} + X-Request-ID header
-curl -sS https://ocr.e-actes.app/readyz
+curl -sS https://ocr.alex-app.fr/healthz      # {"status":"ok"} + X-Request-ID header
+curl -sS https://ocr.alex-app.fr/readyz
 ```
 
 **Always `caddy validate` before `caddy reload`.** The proxy serves other sites; a broken
@@ -211,7 +211,7 @@ its devices), then `gh secret set OCR_E2E_PASSWORD`.
 **Locally:**
 
 ```bash
-OCR_E2E_URL=https://ocr.e-actes.app OCR_E2E_EMAIL=e2e@e-actes.app OCR_E2E_PASSWORD=<password> \
+OCR_E2E_URL=https://ocr.alex-app.fr OCR_E2E_EMAIL=e2e@e-actes.app OCR_E2E_PASSWORD=<password> \
   .venv/bin/pytest -m e2e -s tests/e2e
 ```
 
