@@ -35,7 +35,7 @@ Markdown they can use without post-editing for typical business documents.
 | D9 | Languages | **Multilingual, chosen per request** via `options.language` (e.g. `fr`, `en`, `de`, `es`, `ar`, `ru`, `ja`, `zh`…). Validated against a server allowlist (`OCR_LANGUAGES`). Only affects OCR'd pages; native paths are language-agnostic. |
 | D10 | Auth | **API keys only.** No passwords, no JWT, no login endpoint in v1. Every authenticated endpoint uses `Authorization: Bearer <api_key>`. |
 | D11 | Storage | Uploaded files and results are **never persisted**. Temp files only when a library needs a path, in a private temp dir, always deleted (try/finally). Only usage metadata goes to SQLite. |
-| D12 | Licensing | Commercial SaaS: **no AGPL/GPL runtime dependencies** (explicitly: no PyMuPDF, no pymupdf4llm, no pandoc, no Ghostscript). Prefer MIT/BSD/Apache; LGPL only if dynamically used and justified. Keep a dependency-license table in the README. |
+| D12 | Licensing | Project under **AGPL-3.0-only** since January 2027 (was proprietary): **no AGPL/GPL runtime dependencies** (explicitly: no PyMuPDF, no pymupdf4llm, no pandoc, no Ghostscript). Prefer MIT/BSD/Apache; LGPL only if dynamically used and justified. Keep a dependency-license table in the README. |
 
 ### Assumed defaults (override via env; flag them in the Phase 1 report)
 

@@ -12,3 +12,11 @@ Each project is self-contained: its own build, tests, Docker image and docs. Sta
 
 CI/CD is in [`.github/workflows/`](.github/workflows/). The backend workflows run only when
 `backend/` or the workflows change, and they publish `ghcr.io/eflorent2020/alex-ocr`.
+
+## License
+
+[AGPL-3.0-only](LICENSE) — GNU Affero General Public License v3, without the "or later" clause.
+The OCR API is free software: anyone running a modified version as a network service must offer its
+source to the users interacting with it (section 13). Third-party dependencies keep their own
+licenses; the dependency policy (no AGPL/GPL runtime dependencies, see
+[backend/README.md](backend/README.md#licenses)) is unchanged.
