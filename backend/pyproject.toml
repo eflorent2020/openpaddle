@@ -8,8 +8,8 @@ version = "0.6.1"
 description = "Document-to-Markdown API: DOCX/PDF/images -> GitHub-Flavored Markdown (PaddleOCR PP-StructureV3)"
 readme = "README.md"
 requires-python = ">=3.12"
-license = "LicenseRef-Proprietary"  # commercial SaaS; third-party licenses: README table
-classifiers = ["Private :: Do Not Upload"]
+license = "AGPL-3.0-only"  # GNU Affero GPL v3; third-party licenses: README table
+classifiers = ["License :: OSI Approved :: GNU Affero General Public License v3", "Private :: Do Not Upload"]
 dependencies = [
     "fastapi==0.168.4",
     "uvicorn==0.58.0",

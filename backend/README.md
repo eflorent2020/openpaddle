@@ -507,6 +507,9 @@ service and replacing `app.db` in the volume.
 
 ## Licenses
 
+The project itself is free software under **AGPL-3.0-only** ([LICENSE](../LICENSE) at the repository
+root): a modified version run as a network service must offer its source to its users (section 13).
+
 The project's own dependencies are permissive: FastAPI, Starlette, uvicorn, pydantic,
 SQLAlchemy, Alembic, anyio and python-multipart are MIT, BSD or Apache-2.0. python-docx,
 pdfplumber and pdfminer.six are MIT. pypdfium2 is BSD-3/Apache-2.0, lxml is BSD-3 and Pillow is
